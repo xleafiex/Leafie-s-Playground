@@ -271,3 +271,14 @@ The isolated native test checked the group before midnight, a forced
 winning roll at midnight, disappearance after the window, no reroll
 after a rewind, and removal in the other era. Novy loaded and spawned;
 natural street selection was not checked in that run.
+
+### JVC video prototype
+
+`jvc-video.patch` layers onto the TV playback patch and the matching local
+JVC equipment integration. It adds the JVC aim transition, a blue
+viewfinder, and 720p video-only MP4 capture from the game's own render
+target, gated to the foreground game. The isolated native test observed
+the aim animation before first person, recorded 58 actual game frames
+through the writer, and played the resulting clip on the TV. The automated
+fixture used game-local test inputs; physical mouse operation and
+recorded game audio were not verified. No recorded clips are included.

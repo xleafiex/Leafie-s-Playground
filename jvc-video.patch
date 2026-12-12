@@ -1,0 +1,328 @@
+--- a/leaf-modules/player/Player.cpp
++++ b/leaf-modules/player/Player.cpp
+@@ -1,3 +1,4 @@
++#define WITHD3D
+ // Removable TV video player. Uses the system Media Foundation decoders and the
+ // game's OpenAL device; video files stay outside Leaf archives.
+ #include <windows.h>
+@@ -494,7 +495,11 @@
+     focused=true;shoulder=true;pad->SetDisablePlayerControls(controlMask);
+     Log("TV focused in shoulder view");
+ }
++}
++#include "JvcCapture.h"
++namespace {
+ void PreInput(){
++    JvcVideo::capture.input();
+     if(!host||FrontEndMenuManager.m_bMenuActive)return;
+     CPad *pad=CPad::GetPad(0);
+     const uint32_t now=CTimer::GetTimeInMilliseconds();
+@@ -650,6 +655,7 @@
+     sprite.m_pTexture=nullptr;
+ }
+ void DrawLate(){
++    JvcVideo::capture.display();
+     DrawFullscreen();
+     if(!focused||!showVolume||FrontEndMenuManager.m_bMenuActive)return;
+     if(uint32_t(CTimer::GetTimeInMilliseconds()-volumeChangedAt)>1500){showVolume=false;return;}
+@@ -727,6 +733,7 @@
+     FindVideos();return true;
+ }
+ void Shutdown(){
++    JvcVideo::capture.stop();
+     PowerOff();RestoreScreen();
+     if(texture){RwTextureDestroy(texture);texture=nullptr;raster=nullptr;}
+     MFShutdown();host=nullptr;
+@@ -737,6 +744,7 @@
+ extern "C" __declspec(dllexport) void LeafPreInput(){PreInput();}
+ extern "C" __declspec(dllexport) void LeafLateDraw(){DrawLate();}
+ extern "C" __declspec(dllexport) bool LeafRenderPass(uint32_t stage){
++    if(stage==LEAF_POST_EFFECTS)JvcVideo::capture.render();
+     if(stage==LEAF_WORLD_END){DrawVideoOnScreen();DrawScreenGlow();}
+     return false;
+ }
+--- /dev/null
++++ b/leaf-modules/player/JvcCapture.h
+@@ -0,0 +1,86 @@
++#pragma once
++#include "JvcVideo.h"
++#include "src/d3d/rwd3dimpl.h"
++
++namespace JvcVideo {
++struct Capture {
++    Writer writer;
++    ID3D11Texture2D *staging=nullptr;
++    unsigned screenW=0,screenH=0;
++    DXGI_FORMAT format=DXGI_FORMAT_UNKNOWN;
++    uint32_t started=0;
++    bool blocked=false;
++    void stop(){
++        if(writer.sink){
++            if(writer.finish())Log("JVC clip finalized: "+Narrow(writer.finalPath));
++            else Log("JVC clip could not be finalized");
++        }
++        release(staging);
++    }
++    bool copy(LONGLONG tick){
++        auto &gpu=rw::d3d::d3d11Globals;
++        if(!gpu.context||!gpu.d3ddevice||!gpu.defaultRenderTarget)return false;
++        ID3D11Resource *resource=nullptr;
++        gpu.defaultRenderTarget->GetResource(&resource);
++        if(!resource)return false;
++        ID3D11Texture2D *target=nullptr;
++        HRESULT hr=resource->QueryInterface(__uuidof(ID3D11Texture2D),reinterpret_cast<void**>(&target));
++        release(resource);
++        if(FAILED(hr))return false;
++        D3D11_TEXTURE2D_DESC d{};target->GetDesc(&d);
++        bool blue=d.Format==DXGI_FORMAT_B8G8R8A8_UNORM||d.Format==DXGI_FORMAT_B8G8R8A8_UNORM_SRGB;
++        if((!blue&&d.Format!=DXGI_FORMAT_R8G8B8A8_UNORM&&d.Format!=DXGI_FORMAT_R8G8B8A8_UNORM_SRGB)||d.SampleDesc.Count!=1){
++            release(target);return false;
++        }
++        if(staging&&(d.Width!=screenW||d.Height!=screenH||d.Format!=format))release(staging);
++        if(!staging){
++            d.BindFlags=0;d.Usage=D3D11_USAGE_STAGING;d.CPUAccessFlags=D3D11_CPU_ACCESS_READ;d.MiscFlags=0;
++            hr=gpu.d3ddevice->CreateTexture2D(&d,nullptr,&staging);
++            if(FAILED(hr)){release(target);return false;}
++            screenW=d.Width;screenH=d.Height;format=d.Format;
++        }
++        gpu.context->CopyResource(staging,target);release(target);
++        D3D11_MAPPED_SUBRESOURCE mapped{};
++        if(FAILED(gpu.context->Map(staging,0,D3D11_MAP_READ,0,&mapped)))return false;
++        const bool ok=writer.frame(static_cast<const uint8_t*>(mapped.pData),screenW,screenH,mapped.RowPitch,blue,tick);
++        gpu.context->Unmap(staging,0);
++        return ok;
++    }
++    bool aimed(){
++        using IsHeld=bool(*)();
++        static const auto held=reinterpret_cast<IsHeld>(GetProcAddress(GetModuleHandleW(nullptr),"LeafJvcEquipped"));
++        DWORD pid=0;GetWindowThreadProcessId(GetForegroundWindow(),&pid);
++        return held&&pid==GetCurrentProcessId()&&!FrontEndMenuManager.m_bMenuActive&&!CTimer::GetIsPaused()&&
++               !focused&&held()&&CPad::NewMouseControllerState.RMB;
++    }
++    void input(){
++        if(!aimed()||!CPad::NewMouseControllerState.LMB){stop();blocked=false;return;}
++        // Prevent a stock still-camera shot during a recording.
++        CPad::GetPad(0)->NewState.Circle=0;
++    }
++    void render(){
++        if(!aimed()||!CPad::NewMouseControllerState.LMB||
++           TheCamera.Cams[TheCamera.ActiveCam].Mode!=CCam::MODE_CAMERA){stop();return;}
++        if(blocked)return;
++        uint32_t now=CTimer::GetTimeInMilliseconds();
++        if(!writer.sink){
++            started=now;
++            if(!writer.begin(videoDirectory)){blocked=true;Log("JVC encoder unavailable");return;}
++            Log("JVC recording started");
++        }
++        LONGLONG tick=LONGLONG(uint32_t(now-started))*FPS/1000;
++        if(tick>=writer.frames&&!copy(tick)){
++            Log("JVC render target readback/encode failed");blocked=true;stop();
++        }
++    }
++    void display(){
++        if(!aimed())return;
++        CSprite2d::DrawRect(CRect(0,0,SCREEN_WIDTH,SCREEN_HEIGHT),CRGBA(30,60,205,21));
++        if(writer.sink){
++            float u=SCREEN_HEIGHT*.018f;
++            CSprite2d::DrawRect(CRect(3*u,3*u,4*u,4*u),CRGBA(238,35,45,240));
++        }
++    }
++};
++static Capture capture;
++}
+--- /dev/null
++++ b/leaf-modules/player/JvcVideo.h
+@@ -0,0 +1,95 @@
++#pragma once
++#include <windows.h>
++#include <mfapi.h>
++#include <mfidl.h>
++#include <mfreadwrite.h>
++#include <string>
++#include <algorithm>
++#include <cstdint>
++
++namespace JvcVideo {
++template<class T> inline void release(T*&p){ if(p){p->Release();p=nullptr;} }
++constexpr unsigned W=1280,H=720,FPS=24;
++struct Writer {
++    IMFSinkWriter *sink=nullptr;
++    DWORD stream=0;
++    LONGLONG frames=0;
++    std::wstring partial,finalPath;
++    bool failed=false;
++    static HRESULT type(IMFMediaType **out,bool compressed){
++        HRESULT hr=MFCreateMediaType(out);
++        if(FAILED(hr)) return hr;
++        auto t=*out;
++        hr=t->SetGUID(MF_MT_MAJOR_TYPE,MFMediaType_Video);
++        if(SUCCEEDED(hr))hr=t->SetGUID(MF_MT_SUBTYPE,compressed?MFVideoFormat_H264:MFVideoFormat_RGB32);
++        if(SUCCEEDED(hr))hr=t->SetUINT32(MF_MT_INTERLACE_MODE,MFVideoInterlace_Progressive);
++        if(SUCCEEDED(hr))hr=MFSetAttributeSize(t,MF_MT_FRAME_SIZE,W,H);
++        if(SUCCEEDED(hr))hr=MFSetAttributeRatio(t,MF_MT_FRAME_RATE,FPS,1);
++        if(SUCCEEDED(hr))hr=MFSetAttributeRatio(t,MF_MT_PIXEL_ASPECT_RATIO,1,1);
++        if(SUCCEEDED(hr)&&compressed)hr=t->SetUINT32(MF_MT_AVG_BITRATE,5000000);
++        if(SUCCEEDED(hr)&&!compressed)hr=t->SetUINT32(MF_MT_DEFAULT_STRIDE,UINT32(-int(W*4)));
++        return hr;
++    }
++    bool begin(const std::wstring&folder){
++        if(sink||folder.empty())return false;
++        const auto pending=folder+L"\\.jvc-pending";
++        for(auto p:{folder.c_str(),pending.c_str()}){
++            if(!CreateDirectoryW(p,nullptr)&&GetLastError()!=ERROR_ALREADY_EXISTS)return false;
++            auto a=GetFileAttributesW(p);
++            if(a==INVALID_FILE_ATTRIBUTES||!(a&FILE_ATTRIBUTE_DIRECTORY)||(a&FILE_ATTRIBUTE_REPARSE_POINT))return false;
++        }
++        SYSTEMTIME t;GetLocalTime(&t);wchar_t name[96];
++        swprintf(name,96,L"\\JVC-%04u%02u%02u-%02u%02u%02u-%03u-%lu.mp4",t.wYear,t.wMonth,t.wDay,t.wHour,t.wMinute,t.wSecond,t.wMilliseconds,GetCurrentProcessId());
++        partial=pending+name;finalPath=folder+name;
++        if(GetFileAttributesW(partial.c_str())!=INVALID_FILE_ATTRIBUTES||GetFileAttributesW(finalPath.c_str())!=INVALID_FILE_ATTRIBUTES)return false;
++        frames=0;failed=false;
++        HRESULT hr=MFCreateSinkWriterFromURL(partial.c_str(),nullptr,nullptr,&sink);
++        IMFMediaType *out=nullptr,*in=nullptr;
++        if(SUCCEEDED(hr))hr=type(&out,true);
++        if(SUCCEEDED(hr))hr=sink->AddStream(out,&stream);
++        if(SUCCEEDED(hr))hr=type(&in,false);
++        if(SUCCEEDED(hr))hr=sink->SetInputMediaType(stream,in,nullptr);
++        if(SUCCEEDED(hr))hr=sink->BeginWriting();
++        release(out);release(in);
++        if(FAILED(hr)){release(sink);DeleteFileW(partial.c_str());return false;}
++        return true;
++    }
++    // Input is the game's own top-down RGBA/BGRA colour target, never a desktop surface.
++    bool frame(const uint8_t *src,unsigned w,unsigned h,unsigned pitch,bool bgra,LONGLONG tick){
++        if(!sink||!src||!w||!h||pitch<w*4||tick<frames)return false;
++        IMFMediaBuffer *buf=nullptr;IMFSample* sample=nullptr;
++        HRESULT hr=MFCreateMemoryBuffer(W*H*4,&buf);
++        BYTE *dst=nullptr;
++        if(SUCCEEDED(hr))hr=buf->Lock(&dst,nullptr,nullptr);
++        if(SUCCEEDED(hr)){
++            unsigned cw=std::max(1u,std::min(w,h*W/H)),ch=std::max(1u,std::min(h,w*H/W));
++            for(unsigned y=0;y<H;y++){
++                auto row=src+size_t((h-ch)/2+y*ch/H)*pitch;
++                auto d=dst+(H-1-y)*W*4;
++                for(unsigned x=0;x<W;x++,d+=4){
++                    auto p=row+((w-cw)/2+x*cw/W)*4;
++                    d[0]=uint8_t((p[bgra?0:2]*9+255)/10);
++                    d[1]=p[1];d[2]=uint8_t(p[bgra?2:0]*9/10);d[3]=255;
++                }
++            }
++            hr=buf->Unlock();
++        }
++        if(SUCCEEDED(hr))hr=buf->SetCurrentLength(W*H*4);
++        if(SUCCEEDED(hr))hr=MFCreateSample(&sample);
++        if(SUCCEEDED(hr))hr=sample->AddBuffer(buf);
++        if(SUCCEEDED(hr))hr=sample->SetSampleTime(tick*10000000/FPS);
++        if(SUCCEEDED(hr))hr=sample->SetSampleDuration((tick+1)*10000000/FPS-tick*10000000/FPS);
++        if(SUCCEEDED(hr))hr=sink->WriteSample(stream,sample);
++        release(sample);release(buf);
++        if(FAILED(hr)){failed=true;return false;}
++        frames=tick+1;return true;
++    }
++    bool finish(){
++        if(!sink)return false;
++        auto hr=sink->Finalize();release(sink);
++        if(!failed&&frames&&SUCCEEDED(hr)&&MoveFileW(partial.c_str(),finalPath.c_str()))return true;
++        DeleteFileW(partial.c_str());return false;
++    }
++};
++}
++
+--- a/work/playground-update/Jvc.inc
++++ b/work/playground-update/Jvc.inc
+@@ -51,6 +51,10 @@
+     return true;
+ }
+ }
++extern "C" __declspec(dllexport) bool LeafJvcEquipped(){
++    auto p=FindPlayerPed();
++    return p&&jvcHeld(p)&&!p->InVehicle();
++}
+ void GrantJvc(){
+     auto p=FindPlayerPed();
+     if(!active(p)){hint("Use on foot while in control.");return;}
+--- a/src/peds/PlayerPed.cpp
++++ b/src/peds/PlayerPed.cpp
+@@ -1138,10 +1138,23 @@
+ 	return true;
+ }
+ 
++#ifdef LEAF_OPEN_WORLD
++extern "C" bool LeafJvcEquipped();
++static bool JvcShoulderPose(CPlayerPed *p)
++{
++    return p==FindPlayerPed() && LeafJvcEquipped() && CPad::NewMouseControllerState.RMB;
++}
++#endif
++
+ void
+ CPlayerPed::ProcessAnimGroups(void)
+ {
+ 	AssocGroupId groupToSet;
++    bool shoulderCarry = GetWeapon()->m_eWeaponType == WEAPONTYPE_ROCKETLAUNCHER;
++#ifdef LEAF_OPEN_WORLD
++    if (GetWeapon()->m_eWeaponType == WEAPONTYPE_CAMERA && JvcShoulderPose(this))
++        shoulderCarry = true;
++#endif
+ #ifdef PC_PLAYER_CONTROLS
+ 	if ((m_fWalkAngle <= -DEGTORAD(50.0f) || m_fWalkAngle >= DEGTORAD(50.0f))
+ 		&& TheCamera.Cams[TheCamera.ActiveCam].Using3rdPersonMouseCam()
+@@ -1149,7 +1162,7 @@
+ 
+ 		if (m_fWalkAngle >= -DEGTORAD(130.0f) && m_fWalkAngle <= DEGTORAD(130.0f)) {
+ 			if (m_fWalkAngle > 0.0f) {
+-				if (GetWeapon()->m_eWeaponType == WEAPONTYPE_ROCKETLAUNCHER)
++				if (shoulderCarry)
+ 					groupToSet = ASSOCGRP_ROCKETLEFT;
+ 				else if (GetWeapon()->m_eWeaponType == WEAPONTYPE_CHAINSAW ||
+ 					GetWeapon()->m_eWeaponType == WEAPONTYPE_FLAMETHROWER ||
+@@ -1158,7 +1171,7 @@
+ 				else
+ 					groupToSet = ASSOCGRP_PLAYERLEFT;
+ 			} else {
+-				if (GetWeapon()->m_eWeaponType == WEAPONTYPE_ROCKETLAUNCHER)
++				if (shoulderCarry)
+ 					groupToSet = ASSOCGRP_ROCKETRIGHT;
+ 				else if (GetWeapon()->m_eWeaponType == WEAPONTYPE_CHAINSAW ||
+ 					GetWeapon()->m_eWeaponType == WEAPONTYPE_FLAMETHROWER ||
+@@ -1168,7 +1181,7 @@
+ 					groupToSet = ASSOCGRP_PLAYERRIGHT;
+ 			}
+ 		} else {
+-			if (GetWeapon()->m_eWeaponType == WEAPONTYPE_ROCKETLAUNCHER)
++			if (shoulderCarry)
+ 				groupToSet = ASSOCGRP_ROCKETBACK;
+ 			else if (GetWeapon()->m_eWeaponType == WEAPONTYPE_CHAINSAW ||
+ 				GetWeapon()->m_eWeaponType == WEAPONTYPE_FLAMETHROWER ||
+@@ -1180,7 +1193,7 @@
+ 	} else
+ #endif
+ 	{
+-		if (GetWeapon()->m_eWeaponType == WEAPONTYPE_ROCKETLAUNCHER) {
++		if (shoulderCarry) {
+ 			groupToSet = ASSOCGRP_PLAYERROCKET;
+ 		} else {
+ 			if (GetWeapon()->m_eWeaponType == WEAPONTYPE_BASEBALLBAT
+@@ -1245,7 +1258,21 @@
+ 			weapon == WEAPONTYPE_RUGER || weapon == WEAPONTYPE_M60 ||
+ 			weapon == WEAPONTYPE_CAMERA) {
+ 
+-			if (padUsed->TargetJustDown() || TheCamera.m_bJustJumpedOutOf1stPersonBecauseOfTarget) {
++			bool enterView = padUsed->TargetJustDown() || TheCamera.m_bJustJumpedOutOf1stPersonBecauseOfTarget;
++#ifdef LEAF_OPEN_WORLD
++            // Show the shoulder-held camcorder before switching to its viewfinder.
++            static CPlayerPed *raising = nil;
++            static uint32 raisedAt = 0;
++            if (weapon == WEAPONTYPE_CAMERA && JvcShoulderPose(this) && padUsed->GetTarget()) {
++                if (raising != this || padUsed->TargetJustDown()) {
++                    raising = this;
++                    raisedAt = CTimer::GetTimeInMilliseconds();
++                }
++                enterView = uint32(CTimer::GetTimeInMilliseconds() - raisedAt) >= 320;
++                if (enterView) raising = nil;
++            } else raising = nil;
++#endif
++            if (enterView) {
+ #ifdef SAN_ANDREAS_CAMERA
+ 				if (CCamera::bSanAndreasCamera && TheCamera.Cams[0].Using3rdPersonMouseCam()) {
+ 					m_fRotationCur = CGeneral::LimitRadianAngle(-TheCamera.Orientation);
