@@ -204,3 +204,18 @@ Neither patch includes engine binaries, donor models, or audio.
   A native Rogers run checked boarding and exit, stopped the sustained
   whistle on release, and exercised forward and reverse wheel motion.
   The run used silent OpenAL and did not resize or redistribute wheel assets.
+
+### Night Wagon ramp fit
+
+Requires the matching local Night Wagon Blender scene, original cooked
+mesh, and local cooker. Run `ramp_shoes.py` in Blender with the original
+scene open and a separate output directory in `LEAF_RAIL_WAGON_BUILD_DIR`.
+Cook only the two objects whose names start with `Rail landing shoe `
+with the matching local cooker. Append the resulting one-material mesh via
+`python merge_ramp_shoes.py ORIGINAL.mesh SHOES.mesh NEW.mesh`.
+Keep the original textures. The merger preserves the old vertices,
+triangles and pivot bytes and writes to a new file only.
+
+The mesh reproduced byte for byte and passed the isolated San Andreas
+stock-rail rollout, rail coupling, and wagon removal sequence. No stock
+track data changed. The Blender scene and cooked assets are not in Git.
