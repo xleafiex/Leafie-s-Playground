@@ -140,3 +140,12 @@ Run `python audit_leaves.py "D:\Private-01\profile\leaves"` to check enabled
 packs without starting the game. The audit checks archive integrity, the
 expected host ABI, native entry files, duplicate IDs and dependencies.
 It ignores disabled packs and backups. A pass does not verify gameplay.
+
+### Compatibility check: 2026-12-12
+
+All 28 enabled packages in the local Preview passed the static audit. The
+installed engine initialized all 28 together in an isolated profile, reached
+the sandbox, and remained running through a 12-second observation window.
+Separate source-level checks passed for jetpack flight, hoverboard water
+movement, swimming/ramp behavior, bicycle riding, and train model normalization.
+These results do not establish that every feature works in live gameplay.
