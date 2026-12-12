@@ -29,3 +29,5 @@
 !/iii-headphone-ped.patch
 !/harbour-spur.patch
 !/harbour-backup-train.patch
+!/harwood-pedestrians.patch
+!/stage_harwood.py

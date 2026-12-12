@@ -255,3 +255,19 @@ The parked backup is available from 1893 onward and does not duplicate
 itself. An isolated in-game test verified absence in 1892, one parked
 train in 1893, boarding, and 404 metres of travel to a clean endpoint stop.
 The donor train and map data are not included.
+
+### Harbour Tunnel pedestrians
+
+`harwood-pedestrians.patch` restores the four GTA III tunnel figures at
+their original positions and makes Darkel a rare Halloween midnight
+encounter. Novy is eligible in the GTA III pedestrian rotation; Darkel is
+not. `stage_harwood.py` requires local GTA III and Vice City data and the
+compatible import helpers from the full local checkout
+(`leaf-modules/locations` on PYTHONPATH). Stage in a new directory; retain
+all unrelated era files in the game when applying the generated changes.
+No donor models or fan-made buskers are included.
+
+The isolated native test checked the group before midnight, a forced
+winning roll at midnight, disappearance after the window, no reroll
+after a rewind, and removal in the other era. Novy loaded and spawned;
+natural street selection was not checked in that run.

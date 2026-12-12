@@ -1,0 +1,100 @@
+--- a/src/peds/Population.cpp
++++ b/src/peds/Population.cpp
+@@ -187,9 +187,89 @@
+ CEntity *gSunbatheObstacles[2];
+ CEntity *gCoupleObstacles[3];
+ 
++namespace Harwood {
++struct Spot { float x, y; int model; const char *name; };
++// GTA III script offsets are 1/16 units; the last point is the four-way centroid.
++static const Spot spots[] = {
++    {1320.375f,-370.f,5155,"iii_scum_man"}, {1317.f,-365.f,5156,"iii_scum_wom"},
++    {1322.375f,-367.f,5156,"iii_scum_wom"}, {1320.f,-362.f,5155,"iii_scum_man"},
++    {1319.9375f,-366.f,5184,"iii_darkel"}
++};
++static int handles[5];
++static unsigned char annual[10000];
++static void Reset()
++{
++    for(int &handle : handles) handle=-1;
++    memset(annual,0,sizeof(annual));
++}
++static void Update()
++{
++    if(!LibertyCityProfile::OpenWorld()) return;
++    const CVector player=FindPlayerCoors();
++    const CVector center(OpenWorldLayout::LibertyOffsetX+spots[4].x,
++                         OpenWorldLayout::LibertyOffsetY+spots[4].y,OpenWorldLayout::LibertyOffsetZ+15.f);
++    const CVector delta=player-center;
++    const bool nearby=delta.MagnitudeSqr()<65.f*65.f && Abs(delta.z)<7.f && !CGame::IsInInterior();
++    const int date=nearby ? PlaygroundEra::Date() : 0;
++    const int year=date/10000;
++    const bool here=year>=2000 && year<10000;
++    const bool midnight=here && date%10000==1031 && CClock::GetHours()==0 && CClock::GetMinutes()<5;
++    auto pool=CPools::GetPedPool();
++    for(int i=0;i<5;i++){
++        const Spot &s=spots[i];
++        CPed *ped=handles[i]>=0 ? CPools::GetPed(handles[i]) : nil;
++        if(ped && ped->GetModelIndex()!=s.model) ped=nil;
++        if(!here || (i==4 && !midnight)){
++            if(ped && !ped->IsPlayer() && !ped->bInVehicle && ped->CanBeDeleted())
++                ped->bFadeOut=true;
++            handles[i]=-1;
++            continue;
++        }
++        if(ped || handles[i]!=-1) continue;
++        auto info=CModelInfo::GetModelInfo(s.model);
++        if(!info || info->GetModelType()!=MITYPE_PED || strcmp(info->GetModelName(),s.name)!=0) continue;
++        if(i==4){
++            if(!annual[year]) annual[year]=(CGeneral::GetRandomNumberInRange(0,4)==0) ? 2 : 1;
++            if(annual[year]!=2) continue;
++        }
++        if(!CStreaming::HasModelLoaded(s.model)){
++            CStreaming::RequestModel(s.model,0);
++            continue;
++        }
++        if(pool->GetNoOfFreeSpaces()<10) continue;
++        CVector point(OpenWorldLayout::LibertyOffsetX+s.x,OpenWorldLayout::LibertyOffsetY+s.y,center.z);
++        bool found=false;
++        float floor=CWorld::FindGroundZFor3DCoord(point.x,point.y,point.z+1.5f,&found);
++        if(!found || Abs(floor-point.z)>3.f) continue;
++        point.z=floor+FEET_OFFSET;
++        bool duplicate=false;
++        for(int j=pool->GetSize()-1;j>=0;j--){
++            CPed *other=pool->GetSlot(j);
++            if(other && other->GetModelIndex()==s.model &&
++               (other->GetPosition()-point).MagnitudeSqr()<2.25f){duplicate=true;break;}
++        }
++        if(duplicate){ handles[i]=-2; continue; }
++        if(CWorld::TestSphereAgainstWorld(point,.4f,nil,true,true,true,true,false,false)) continue;
++        ped=CPopulation::AddPed(i==1 || i==2 ? PEDTYPE_CIVFEMALE : PEDTYPE_CIVMALE,s.model,point);
++        if(!ped) continue;
++        // The first placement uses the default heading; the next three use
++        // the original script headings. The visitor faces the south entrance.
++        static const float headings[]={0.f,290.f,57.f,180.f,180.f};
++        const float angle=DEGTORAD(headings[i]);
++        ped->m_fRotationCur=ped->m_fRotationDest=angle;
++        ped->SetOrientation(0.f,0.f,angle);
++        ped->SetObjective(OBJECTIVE_WAIT_ON_FOOT);
++        handles[i]=CPools::GetPedRef(ped);
++        if(i==4) annual[year]=3;
++    }
++}
++}
++
++
+ void
+ CPopulation::Initialise()
+ {
++	Harwood::Reset();
+ 	debug("Initialising CPopulation...\n");
+ 
+ 	ms_nNumCivMale = 0;
+@@ -488,6 +568,7 @@
+ CPopulation::Update(bool addPeds)
+ {
+ 	if (!CReplay::IsPlayingBack()) {
++		Harwood::Update();
+ 		ManagePopulation();
+ 		RemovePedsIfThePoolGetsFull();
+ 		MoveCarsAndPedsOutOfAbandonedZones();
