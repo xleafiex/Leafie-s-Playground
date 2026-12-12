@@ -1,0 +1,127 @@
+--- a/src/core/Frontend.cpp
++++ b/src/core/Frontend.cpp
+@@ -2341,7 +2341,7 @@
+         }
+     }
+     if(count==9){CFont::DrawFonts();FrontEndMenuManager.SetFrontEndRenderStates();}
+-    if(count)strip(title>=12?8:27,title>=12?pause:true,H*.885f,l.width,210);
++    if(count && !pause)strip(title>=12?8:27,title>=12?pause:true,H*.885f,l.width,210);
+     const float t=CTimer::GetTimeInMillisecondsPauseMode()*.001f;
+     auto glow=[&](float x,float y,float rx,float ry,CRGBA c){
+         float sx=artWidth/1672.f,sy=artHeight/941.f;
+@@ -3647,6 +3647,7 @@
+ 
+ 	InitialiseChangedLanguageSettings();
+ 
++	const int pageBeforeInput = m_nCurrScreen;
+ 	if (m_bMenuActive) {
+ 		UserInput();
+ 		ProcessFileActions();
+@@ -3656,6 +3657,11 @@
+ #endif
+ 	}
+ 
++	// Back from a submenu consumes Escape. Don't also unpause on the same edge.
++	if (m_bMenuActive && pageBeforeInput != MENUPAGE_PAUSE_MENU &&
++	    (m_nCurrScreen == MENUPAGE_PAUSE_MENU || m_nCurrScreen == MENUPAGE_NONE) &&
++	    CPad::GetPad(0)->GetEscapeJustDown() && !m_bShutDownFrontEndRequested && !m_bStartUpFrontEndRequested)
++		return;
+ 	SwitchMenuOnAndOff();
+ }
+ 
+@@ -4465,6 +4471,12 @@
+ 		m_bShowMouse = true;
+ 	}
+ 
++	// The custom pages bypass the stock hover reset. A click must use this
++	// frame's hit, even if the mouse hasn't moved since a page switch.
++	const bool customRows = MoonlitPage(m_nCurrScreen) && moonlitArt.m_pTexture && moonlitType.m_pTexture;
++	if (customRows)
++		m_nHoverOption = HOVEROPTION_NOT_HOVERING;
++
+ 	static int oldOption = -99;
+ 	oldOption = m_nCurrOption;
+ #ifdef SCROLLABLE_PAGES
+@@ -4481,14 +4493,16 @@
+ 		// unused: CFont::GetStringWidth(TheText.Get(aScreens[m_nCurrScreen].m_aEntries[rowToCheck].m_EntryName), true);
+ 		// So they also wanted the compare X, but they abandoned the idea later on
+ 
+-		if ((MoonlitPage(m_nCurrScreen) && moonlitArt.m_pTexture && moonlitType.m_pTexture) ?
+-            MoonlitLayout(m_nCurrScreen).hit(rowToCheck,m_nMousePosX,m_nMousePosY) :
++		if (customRows ?
++            MoonlitLayout(m_nCurrScreen).hit(rowToCheck,m_nMouseTempPosX,m_nMouseTempPosY) :
+             (m_nMousePosY > MENU_Y(aScreens[m_nCurrScreen].m_aEntries[rowToCheck].m_Y MINUS_SCROLL_OFFSET) &&
+ 			m_nMousePosY < MENU_Y(aScreens[m_nCurrScreen].m_aEntries[rowToCheck].m_Y MINUS_SCROLL_OFFSET PLUS_LINE_HEIGHT_ON_SCREEN))) {
+ 			static int oldScreen = m_nCurrScreen;
+ 
+ 			m_nOptionMouseHovering = rowToCheck;
+-			if (m_nMouseOldPosX != m_nMousePosX || m_nMouseOldPosY != m_nMousePosY) {
++			if (customRows ? (m_nMouseTempPosX != m_nMousePosX || m_nMouseTempPosY != m_nMousePosY ||
++			                   CPad::GetPad(0)->GetLeftMouseJustUp()) :
++			                (m_nMouseOldPosX != m_nMousePosX || m_nMouseOldPosY != m_nMousePosY)) {
+ 				m_nCurrOption = rowToCheck;
+ 				m_bShowMouse = true;
+ 			}
+@@ -5911,20 +5925,48 @@
+ 		exitSignalTimer = 150;
+ 	}
+ #endif
+-	static CSprite2d *splash = nil;
+-
+-	if (splash == nil)
+-		splash = LoadSplash("OUTRO");
+-
+-	DrawPlaygroundLogo(m_aFrontEndSprites[MENUSPRITE_VCLOGO], CRect(SCREEN_STRETCH_X(28.0f), MENU_Y(8.0f), SCREEN_STRETCH_X(27.0f) + MENU_X(130.f), MENU_Y(138.0f)), CRGBA(255, 255, 255, 255 - alpha));
+-
+-	// Or we can see menu background from sides
+-#ifdef ASPECT_RATIO_SCALE
+-	CSprite2d::DrawRect(CRect(0, 0, MENU_X_LEFT_ALIGNED(0.f), SCREEN_HEIGHT), CRGBA(0, 0, 0, alpha));
+-	CSprite2d::DrawRect(CRect(MENU_X_RIGHT_ALIGNED(0.f), 0, SCREEN_WIDTH, SCREEN_HEIGHT), CRGBA(0, 0, 0, alpha));
+-#endif
+-
+-	splash->Draw(CRect(MENU_X_LEFT_ALIGNED(0.f), 0, MENU_X_RIGHT_ALIGNED(0.f), SCREEN_HEIGHT), CRGBA(255, 255, 255, alpha));
++	if (moonlitArt.m_pTexture) {
++		const float w=SCREEN_WIDTH, h=SCREEN_HEIGHT;
++		const float aw=Max(w,h*1.777f), ah=aw/1.777f;
++		moonlitArt.Draw(CRect(w-aw,(h-ah)*.5f,w,(h+ah)*.5f),CRGBA(255,255,255,alpha));
++		const float width=Min(w*.4f,h*.64f);
++		const float cx=w*.055f+width*.5f;
++		if (playgroundLogo.m_pTexture) {
++			auto raster=RwTextureGetRaster(playgroundLogo.m_pTexture);
++			const float height=width*RwRasterGetHeight(raster)/RwRasterGetWidth(raster);
++			playgroundLogo.Draw(CRect(cx-width*.5f,h*.5f-height*.6f,
++			                            cx+width*.5f,h*.5f+height*.4f),CRGBA(255,255,255,alpha));
++		}
++		wchar farewell[32];
++		AsciiToUnicode("See you next time!",farewell);
++		CFont::SetFontStyle(FONT_LOCALE(FONT_STANDARD));
++		CFont::SetRightJustifyOff();
++		CFont::SetCentreOn();
++		CFont::SetCentreSize(width);
++		CFont::SetPropOn();
++		CFont::SetScale(1.f,1.f);
++		float k=.84f*width/Max(1.f,CFont::GetStringWidth(farewell,true));
++		CFont::SetScale(k,k*1.4f);
++		CFont::SetDropShadowPosition(2);
++		CFont::SetDropColor(CRGBA(23,8,34,alpha));
++		CFont::SetColor(CRGBA(255,230,247,alpha));
++		CFont::PrintString(cx,h*.66f,farewell);
++	} else {
++		static CSprite2d *splash = nil;
++
++		if (splash == nil)
++			splash = LoadSplash("OUTRO");
++
++		DrawPlaygroundLogo(m_aFrontEndSprites[MENUSPRITE_VCLOGO], CRect(SCREEN_STRETCH_X(28.0f), MENU_Y(8.0f), SCREEN_STRETCH_X(27.0f) + MENU_X(130.f), MENU_Y(138.0f)), CRGBA(255, 255, 255, 255 - alpha));
++
++		// Or we can see menu background from sides
++	#ifdef ASPECT_RATIO_SCALE
++		CSprite2d::DrawRect(CRect(0, 0, MENU_X_LEFT_ALIGNED(0.f), SCREEN_HEIGHT), CRGBA(0, 0, 0, alpha));
++		CSprite2d::DrawRect(CRect(MENU_X_RIGHT_ALIGNED(0.f), 0, SCREEN_WIDTH, SCREEN_HEIGHT), CRGBA(0, 0, 0, alpha));
++	#endif
++
++		splash->Draw(CRect(MENU_X_LEFT_ALIGNED(0.f), 0, MENU_X_RIGHT_ALIGNED(0.f), SCREEN_HEIGHT), CRGBA(255, 255, 255, alpha));
++	}
+ 	if (alpha == 255 && exitSignalTimer == 150)
+ 		RsEventHandler(rsQUITAPP, nil);
+ 

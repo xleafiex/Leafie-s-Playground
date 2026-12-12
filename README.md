@@ -179,3 +179,9 @@ Neither patch includes engine binaries, donor models, or audio.
   muted output, switched to a clip added during playback, and exited TV
   controls without stopping the video. JVC camera recording is separate
   and is not implemented by this patch.
+
+- `menu-input.patch` builds on the Options/navigation patch: accurate
+  click hit-testing, Escape Back without dropping pause, no pause footer,
+  and a branded exit using existing local artwork. The isolated game
+  passed all 26 scripted controller/mouse-state transitions through
+  Options, Map, Stats, Briefs, and Quit. This is not a hardware input test.
