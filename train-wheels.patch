@@ -1,0 +1,39 @@
+--- a/leaf-modules/time-trains/TrainRig.h
++++ b/leaf-modules/time-trains/TrainRig.h
+@@ -74,11 +74,13 @@
+         const float dt = std::isfinite(elapsedSeconds) ? (std::clamp)(elapsedSeconds, 0.f, .2f) : 0.f;
+         const float dist = std::isfinite(signedDistance) ? signedDistance : 0.f;
+         if (!travelling && std::abs(dist) < 20.f) {
+-            const float radius = timeTrain ? 1.32f * .5f : 2.f * .5f;
++            // Rogers rolling radii measured at the donor tread rings, not the flange.
++            const float radius = timeTrain ? .66f : .8085f;
+             phase = Detail::Wrap(phase - dist / radius * Detail::Deg);
+-        }
+-        smallPhase = Detail::Wrap(smallPhase - ((!travelling && std::abs(dist) < 20.f) ?
+-                                                    dist / .45f * Detail::Deg : 0.f));
++            smallPhase = Detail::Wrap(smallPhase - dist / (timeTrain ? .45f : .3715f) * Detail::Deg);
++            if (!timeTrain)
++                tenderPhase = Detail::Wrap(tenderPhase - dist / .4935f * Detail::Deg);
++        }
+         const float target = (timeTrain && flying) ? 1.f : 0.f;
+         hover += (std::clamp)(target - hover, -dt / 1.25f, dt / 1.25f);
+         const float u = hover * hover * (3.f - 2.f * hover);
+@@ -101,7 +103,8 @@
+             switch (p.role) {
+             case Wheel: delta = drive; break;
+             case SmallWheel:
+-                delta = smallPhase;
++                // Setup binds two pilot axles (6,7) before the four tender axles.
++                delta = !timeTrain && i >= 8 ? tenderPhase : smallPhase;
+                 // Six paired authored wheelsets; each pair shares a truck.
+                 if(!flying)scaleX=gauge[(i-6)/2];
+                 break;
+@@ -168,7 +171,7 @@
+     std::array<Part, 48> parts{};
+     size_t count = 0;
+     bool timeTrain = false;
+-    float smallPhase = 0.f, hover = 0.f, valve = 90.f;
++    float smallPhase = 0.f, tenderPhase = 0.f, hover = 0.f, valve = 90.f;
+ 
+     enum Effect {
+         Wing, HoverGlow, VentBoost, HoverBoost, CoilBody, FrontCoil, RearCoil, SpiralCoil, Portal, MagnetArc

@@ -1,0 +1,33 @@
+--- a/src/core/FileLoader.cpp
++++ b/src/core/FileLoader.cpp
+@@ -1576,6 +1576,30 @@
+ 
+ 		CColModel *col = entity->GetColModel();
+ 		if(col->numSpheres || col->numBoxes || col->numTriangles){
++			// The island importer gives these full-detail structures long draw
++			// distances. Keep the original in the distant render list, but also
++			// index its physical mesh in the ordinary collision sectors.
++			if(entity->bIsBIGBuilding && col != &CTempColModels::ms_colModelBBox &&
++			   LibertyCityProfile::IsHappinessIsland(trans.x, trans.y)){
++				const char *model = mi->GetModelName();
++				const char *const structures[] = {
++					"nj_liberty01", "happywall", "hisland_build", "nj_libseawall",
++					"nj_li_stoflibbase", "nj_li_pedestal01", "stat_hilberty01", "si_libertypier"
++				};
++				for(const char *prefix : structures){
++					if(strncmp(model, prefix, strlen(prefix)) != 0)
++						continue;
++					CBuilding *solid = new CBuilding;
++					solid->SetModelIndexNoCreate(id);
++					solid->GetMatrix() = entity->GetMatrix();
++					solid->m_level = entity->m_level;
++					solid->m_area = area;
++					solid->bIsVisible = false;
++					solid->bUsesCollision = true;
++					CWorld::Add(solid);
++					break;
++				}
++			}
+ 			if(col->level != 0)
+ 				CColStore::GetBoundingBox(col->level).ContainRect(entity->GetBoundRect());
+ 		}else

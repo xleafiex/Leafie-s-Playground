@@ -1,0 +1,82 @@
+--- a/leaf-modules/time-trains/TimeTrains.cpp
++++ b/leaf-modules/time-trains/TimeTrains.cpp
+@@ -59,7 +59,7 @@
+ struct Loaded{CVehicleModelInfo *info=nullptr;int txd=-1;bool ready=false;};Loaded models[2];
+ struct Engine{bool air=false,wasGravity=true,approach=false,ground=false,groundApproach=false;float visualClimb=0,nose=0,liftAge=0,vertical=0,heading=0,bank=0,speed=0,tailYaw=0,tailPitch=0,tailRoll=0,yv=0,pv=0,rv=0;int launchRoute=-1;float settling=0;
+  int kind,ref;RpClump *clump;TimeTrainRig::Rig rig;TimeTrainRailPose::Fit fit;CVector last;int target=19851026,hhmm=121;bool armed=false;
+- bool rcCoast=false,rcAbsent=false;int rcRoute=-1,rcDate=0,rcMinute=0;unsigned rcSent=0;bool transitHidden=false,wasVisible=true,wasRiderVisible=true;int transitPed=-1;bool soundedLift=false,soundedBoost=false;unsigned audioSequence=0;unsigned pulses=0,lastVapour=0;CVector leaveAt,leaveForward;
++ bool rcCoast=false,rcAbsent=false;int rcRoute=-1,rcDate=0,rcMinute=0;unsigned rcSent=0;bool transitHidden=false,wasVisible=true,wasRiderVisible=true;int transitPed=-1;bool hornHeld=false;bool soundedLift=false,soundedBoost=false;unsigned audioSequence=0;unsigned pulses=0,lastVapour=0;CVector leaveAt,leaveForward;
+  std::array<CVector,10> railBursts{};bool curvedDeparture=false;
+  unsigned lastTick=0,lastChug=0,lastSteam=0,travelAt=0;unsigned jumps=0;float mph=0;std::string editing;
+  Engine(int k,int r,CAutomobile*v):kind(k),ref(r),clump(v->GetClump()),last(v->GetPosition()){}};
+@@ -115,10 +115,10 @@
+  Log("train spawn: bind donor wheel and rod hierarchy");if(!e.rig.Bind(v->GetClump(),k==1)){trains.erase(id);return erase();}
+  if(railGuideReady)e.fit.Bind(v->GetClump(),k==1);
+  char msg[100];snprintf(msg,sizeof(msg),"%s spawned on rail route %d; %u wheels, %u rods bound",specs[k].name,pose.route,e.rig.wheels,e.rig.rods);Log(msg);
+- Help(k?"Time Train: E board; R remote nearby. C flight/land, T date, Y arm.":"Rogers No. 131: E near cab to board. Normal gas/brake; H whistle.");return true;
++ Help(k?"Time Train: Enter Vehicle to board; R remote nearby. C flight/land, T date, Y arm.":"Rogers No. 131: Enter Vehicle near cab. Normal gas/brake; H whistle.");return true;
+ }
+ bool Board(Engine&e){auto*p=FindPlayerPed();auto*v=Live(e);if(!p||!v||e.rcAbsent||CWorld::Players[CWorld::PlayerInFocus].IsPlayerInRemoteMode()||p->bInVehicle||v->pDriver||e.mph>2)return false;
+- if((p->GetPosition()-(v->GetMatrix()*specs[e.kind].seat)).MagnitudeSqr()>36.f)return false;p->m_objective=OBJECTIVE_ENTER_CAR_AS_DRIVER;p->WarpPedIntoCar(v);v->SetStatus(STATUS_PLAYER);v->bEngineOn=true;return v->pDriver==p;}
++ if((p->GetPosition()-(v->GetMatrix()*specs[e.kind].seat)).MagnitudeSqr()>36.f)return false;p->m_objective=OBJECTIVE_ENTER_CAR_AS_DRIVER;p->WarpPedIntoCar(v);v->SetStatus(STATUS_PLAYER);v->bEngineOn=true;if(v->pDriver==p)v->m_nDoorLock=CARLOCK_LOCKED_PLAYER_INSIDE;return v->pDriver==p;}
+ bool DateOK(int date,int tm){int y=date/10000,m=(date/100)%100,d=date%100;const int days[]={0,31,28,31,30,31,30,31,31,30,31,30,31};return y>=1&&y<=9999&&m>=1&&m<=12&&d>=1&&d<=days[m]+(m==2 && (y%4==0&&(y%100!=0||y%400==0)))&&tm>=0&&tm/100<24&&tm%100<60;}
+ // Visual only: never call gameplay explosion, shake the player's train,
+  // create damage, or change the time/88mph check.
+@@ -236,7 +236,18 @@
+  e.soundedLift=activeWheel;e.soundedBoost=activeBoost;
+  const auto&mx=v->GetMatrix();VoiceAt(rail,mx*CVector(0,3,.8f),28,.63f);VoiceAt(jet,mx*CVector(0,2,0),20,.34f);VoiceAt(vent,mx*CVector(0,-8,2),30,.45f);
+ }
+-void EndTrainSounds(const Engine&e){if(e.kind==1)for(auto role:{"rail","wheel","boost"})DonorAudio::Stop(TrainVoice(e,role).c_str());}
++// The donor's 31s sustain must stop on release, even if the driver leaves.
++void TrainWhistle(Engine&e,CAutomobile*v,bool held,bool audible){
++ if(!held&&!e.hornHeld)return;
++ const auto key=TrainVoice(e,"whistle");
++ if(held!=e.hornHeld){
++  DonorAudio::Stop(key.c_str());
++  e.hornHeld=held;
++  if(held||audible)DonorAudio::Play(held?"jvt/horn.wav":"jvt/horn_end.wav",held,key.c_str());
++ }
++ VoiceAt(key,v->GetPosition(),24,.65f);
++}
++void EndTrainSounds(const Engine&e){for(auto role:{"rail","wheel","boost","whistle"})DonorAudio::Stop(TrainVoice(e,role).c_str());}
+ bool Travel(Engine&e,CAutomobile*v){
+  if(!e.kind||!e.armed||!v||v->pDriver!=FindPlayerPed()||e.mph<88||!DateOK(e.target,e.hhmm))return false;
+  RailDepartureFire(e,v);
+@@ -335,12 +346,14 @@
+ void Update(){
+  const auto &camera=TheCamera.GetPosition();DonorAudio::Update(&camera.x,&TheCamera.GetForward().x,&TheCamera.GetUp().x,&camera.x,CTimer::GetIsPaused()||FrontEndMenuManager.m_bMenuActive,std::max(0.f,std::min(1.f,FrontEndMenuManager.m_PrefsSfxVolume/64.f)));
+  auto*p=FindPlayerPed();RCWatch(p);if(!p||CTimer::GetIsPaused()||CGameLogic::ActivePlayers>1||CReplay::IsPlayingBack())return;
+- unsigned now=CTimer::GetTimeInMilliseconds();bool focus=Focus(),use=focus&&Hit('E'),input=focus&&Hit('T'),arm=focus&&Hit('Y'),whistle=focus&&Hit('H'),fly=focus&&Hit('C');
++ unsigned now=CTimer::GetTimeInMilliseconds();bool focus=Focus(),use=focus&&CPad::GetPad(0)->ExitVehicleJustDown(),input=focus&&Hit('T'),arm=focus&&Hit('Y'),whistle=focus&&((GetAsyncKeyState('H')&0x8000)!=0||CPad::GetPad(0)->GetHorn()),fly=focus&&Hit('C');
+  for(auto i=trains.begin();i!=trains.end();){auto&e=i->second;auto*v=Live(e);if(!v||v->GetStatus()==STATUS_WRECKED){EndTrainSounds(e);if(v){if(e.transitHidden)HideTransit(e,v,false);if(e.air)v->bAffectedByGravity=e.wasGravity;CTrain::DetachRailVehicle(v);}i=trains.erase(i);continue;}++i;
+-  if(e.rcAbsent){RCDue(e,v,now);continue;}bool remote=rcRef==e.ref;bool driving=remote||p->bInVehicle&&p->m_pMyVehicle==v&&v->pDriver==p;
++  if(v->pDriver!=p&&v->m_nDoorLock==CARLOCK_LOCKED_PLAYER_INSIDE)v->m_nDoorLock=CARLOCK_UNLOCKED;
++  if(e.rcAbsent){TrainWhistle(e,v,false,false);RCDue(e,v,now);continue;}bool remote=rcRef==e.ref;bool driving=remote||p->bInVehicle&&p->m_pMyVehicle==v&&v->pDriver==p;
+   if(use&&rcRef<0&&!p->bInVehicle&&Board(e)){driving=true;use=false;}
+-  else if(use&&driving&&!remote&&!e.air&&e.mph<2){CPed::PedSetOutCarCB(nil,p);p->SetObjective(OBJECTIVE_NONE);p->SetIdle();p->Teleport(v->GetPosition()+v->GetRight()*3.6f+CVector(0,0,.5f));driving=false;use=false;}
+-  if(remote){auto*pad=CPad::GetPad(0);v->bEngineOn=true;v->bIsHandbrakeOn=!focus||pad->GetHandBrake();v->m_fGasPedal=focus?pad->GetAccelerate()/255.f:0;v->m_fBrakePedal=focus?pad->GetBrake()/255.f:1;}if(!driving){v->m_fGasPedal=v->m_fBrakePedal=0;if(e.rcCoast&&e.mph<.35f)e.rcCoast=false;v->bIsHandbrakeOn=!e.rcCoast;}else if(whistle)DonorAudio::Play("jvt/horn.wav");
++  else if(use&&driving&&!remote&&!e.air&&e.mph<2){v->m_nDoorLock=CARLOCK_UNLOCKED;CPed::PedSetOutCarCB(nil,p);p->SetObjective(OBJECTIVE_NONE);p->SetIdle();p->Teleport(v->GetPosition()+v->GetRight()*3.6f+CVector(0,0,.5f));driving=false;use=false;}
++  if(remote){auto*pad=CPad::GetPad(0);v->bEngineOn=true;v->bIsHandbrakeOn=!focus||pad->GetHandBrake();v->m_fGasPedal=focus?pad->GetAccelerate()/255.f:0;v->m_fBrakePedal=focus?pad->GetBrake()/255.f:1;}if(!driving){v->m_fGasPedal=v->m_fBrakePedal=0;if(e.rcCoast&&e.mph<.35f)e.rcCoast=false;v->bIsHandbrakeOn=!e.rcCoast;}
++  TrainWhistle(e,v,driving&&whistle&&!e.transitHidden,driving&&focus&&!e.transitHidden);
+   const float dt=e.lastTick?Min(float(now-e.lastTick)*.001f,.15f):0;e.lastTick=now;
+   if(driving&&e.kind&&fly&&e.editing.empty()){
+   if(!e.air)TakeOff(e,v);
+@@ -391,8 +404,7 @@
+       v->GetPosition(),v->GetForward(),v->GetRight(),v->GetUp());
+   }
+   e.rig.Advance(ds,dt,e.mph,e.air,e.travelAt&&now-e.travelAt<1500,wheelThrust,ventBoost,e.kind==1&&((e.air&&e.liftAge<4.f)||(e.armed&&e.mph>68)),e.fit.driveSpread,e.fit.smallScale);
+-  if(e.kind==1)TimeTrainSounds(e,v,now,wheelThrust,ventBoost);
+-  else if(e.mph>1 && now-e.lastChug>unsigned(Max(180.f,960.f/(1.f+e.mph*.11f)))){char voice[42],sample[30];snprintf(voice,sizeof voice,"trainchug%d",e.ref);snprintf(sample,sizeof sample,"jvt/chug%d.wav",1+(now/250)%4);DonorAudio::Play(sample,false,voice);auto pos=v->GetPosition();DonorAudio::Configure(voice,pos.x,pos.y,pos.z,60.f);e.lastChug=now;}
++  TimeTrainSounds(e,v,now,e.kind==1&&wheelThrust,e.kind==1&&ventBoost);
+   // Atlas TimeTrain/Include/Hover.txt: three banks along the underside, each
+   // with five orange scatter-particle layers. Use the donor's private slot
+   // only when its texture atlas is loaded; the train meshes always work.
+@@ -415,7 +427,7 @@
+  railGuideReady=railGuide.Load(root+"/assets/rail-nodes.csv");
+  railSurveyReady=railGuideReady&&railSurvey.Load(root+"/assets/rail-heads.csv");
+  DonorAudio::Init(root+"/sounds");return true;}
+-void Shutdown(){RCStop();departurePulse.active=false;for(auto&kv:trains){auto*v=Live(kv.second);if(v){if(kv.second.rcAbsent)CWorld::Add(v);if(kv.second.transitHidden)HideTransit(kv.second,v,false);if(kv.second.air)v->bAffectedByGravity=kv.second.wasGravity;kv.second.fit.Reset();CTrain::DetachRailVehicle(v);if(!v->pDriver&&!v->m_nNumPassengers){CWorld::Remove(v);delete v;}}}trains.clear();railGuide={};railSurvey={};railGuideReady=railSurveyReady=false;DonorAudio::Shutdown();host=nil;}
++void Shutdown(){RCStop();departurePulse.active=false;for(auto&kv:trains){auto*v=Live(kv.second);if(v){v->m_nDoorLock=CARLOCK_UNLOCKED;if(kv.second.rcAbsent)CWorld::Add(v);if(kv.second.transitHidden)HideTransit(kv.second,v,false);if(kv.second.air)v->bAffectedByGravity=kv.second.wasGravity;kv.second.fit.Reset();CTrain::DetachRailVehicle(v);if(!v->pDriver&&!v->m_nNumPassengers){CWorld::Remove(v);delete v;}}}trains.clear();railGuide={};railSurvey={};railGuideReady=railSurveyReady=false;DonorAudio::Shutdown();host=nil;}
+ void DrawDeparture(){RCDraw();departurePulse.Draw();}
+ const LeafMod mod={LEAF_ABI_VERSION,Init,Update,DrawDeparture,Shutdown};
+ }

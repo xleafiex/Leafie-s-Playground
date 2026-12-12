@@ -191,3 +191,16 @@ Neither patch includes engine binaries, donor models, or audio.
   skateboard pickup from granting a bat. Native scripted checks covered
   mount/dismount, both gamepad layouts, scooter ankle targets, and the pickup
   inventory. The separate deterministic water test retained the 5 mph push cap.
+
+- `happiness-collision.patch` restores solid surfaces for the imported
+  Happiness Island buildings and terrain without making unrelated distant
+  models solid. In an isolated native run, teleport worked and the matched
+  collision survey gained 65,618 hits with no existing hits lost.
+- `liberty-camera.patch` keeps a deck, awning, or tunnel roof above the
+  player from being treated as the floor. The clearance code passed 1,521
+  offline cases; the in-game camera pass is still pending.
+- `train-controls.patch` and `train-wheels.patch` fix mapped boarding,
+  whistle release, and wheel rotation using the donor tread dimensions.
+  A native Rogers run checked boarding and exit, stopped the sustained
+  whistle on release, and exercised forward and reverse wheel motion.
+  The run used silent OpenAL and did not resize or redistribute wheel assets.

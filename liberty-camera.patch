@@ -1,0 +1,14 @@
+--- a/src/core/Camera.cpp
++++ b/src/core/Camera.cpp
+@@ -266,7 +266,10 @@
+ 	bool raisedAboveGround = false;
+ 	auto clearTerrain = [&](CVector &candidate) {
+ 		bool foundGround = false;
+-		const float ground = CWorld::FindGroundZFor3DCoord(candidate.x, candidate.y, candidate.z + 1000.0f,
++		// Probe down from the player's sight line, not the sky. A bridge,
++		// awning or tunnel roof above the player isn't the floor. The arm
++		// cast below still handles obstacles between the player and camera.
++		const float ground = CWorld::FindGroundZFor3DCoord(candidate.x, candidate.y, focus.z,
+ 		                                                   &foundGround);
+ 		if (foundGround && candidate.z < ground + clearance) {
+ 			candidate.z = ground + clearance;
