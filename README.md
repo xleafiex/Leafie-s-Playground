@@ -185,3 +185,9 @@ Neither patch includes engine binaries, donor models, or audio.
   and a branded exit using existing local artwork. The isolated game
   passed all 26 scripted controller/mouse-state transitions through
   Options, Map, Stats, Briefs, and Quit. This is not a hardware input test.
+
+- `board-controls.patch` uses the mapped vehicle button for both hoverboards,
+  updates dry-land movement and scooter foot placement, and stops the
+  skateboard pickup from granting a bat. Native scripted checks covered
+  mount/dismount, both gamepad layouts, scooter ankle targets, and the pickup
+  inventory. The separate deterministic water test retained the 5 mph push cap.
