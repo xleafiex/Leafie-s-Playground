@@ -6,6 +6,7 @@ from unittest.mock import patch
 import io
 import zipfile
 
+import audit_leaves
 import check_source
 import jetpack
 import playground
@@ -16,6 +17,30 @@ class SafetyTests(TestCase):
         self.assertRaises(ValueError, check_source.check, "README.md", b"bad\0")
         self.assertRaises(ValueError, check_source.check, "test.exe", b"not an executable")
         self.assertRaises(ValueError, check_source.check, "README.md", b"x" * 1024)
+
+    def test_leaf_audit_dependency_graph(self):
+        modules = {"base": [], "addon": ["base"], "missing": ["absent"],
+                   "cycle_a": ["cycle_b"], "cycle_b": ["cycle_a"]}
+        self.assertEqual(audit_leaves.resolve_dependencies(modules), {"base", "addon"})
+
+    def test_leaf_audit_duplicate_and_disabled(self):
+        with TemporaryDirectory() as tmp:
+            directory = Path(tmp)
+            for name in ("first.leaf", "second.leaf", "old.leaf.disabled"):
+                (directory / name).touch()
+            with patch.object(audit_leaves, "read_leaf", return_value=("same", [], "", b"")):
+                count, ready, issues = audit_leaves.audit(directory)
+            self.assertEqual(count, 2)
+            self.assertEqual(ready, set())
+            self.assertIn("duplicate manifest ID", issues[0][1])
+
+    def test_leaf_audit_bad_archive_is_reported(self):
+        with TemporaryDirectory() as tmp:
+            directory = Path(tmp)
+            (directory / "broken.leaf").write_bytes(b"not a ZIP")
+            count, ready, issues = audit_leaves.audit(directory)
+            self.assertEqual((count, ready), (1, set()))
+            self.assertEqual(issues[0][0], "broken.leaf")
 
     def test_no_path_escape(self):
         for bad in ["../x", "/bad", "odd//x", "a./file", "C:bad", "a\\x", "a/../x"]:

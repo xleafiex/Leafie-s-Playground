@@ -6,7 +6,7 @@ import subprocess
 import sys
 
 ALLOWED = {".gitignore", "README.md", "Setup.cmd", "jetpack.py", "playground.py",
-           "check_source.py", "test_builder.py", "Build.cmd", "build_local.py", "traversal.py", "MODULES.md"}
+           "check_source.py", "test_builder.py", "Build.cmd", "build_local.py", "traversal.py", "MODULES.md", "audit_leaves.py"}
 ROOT = Path(__file__).resolve().parent
 
 

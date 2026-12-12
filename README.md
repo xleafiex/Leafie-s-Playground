@@ -133,3 +133,10 @@ across all builds. Use the same revision for host and native modules.
 Run `python -B -m unittest test_builder` for local checks. Before committing,
 run `python -B check_source.py` and review the exact files staged. Neither the
 ignore rules nor the scanner substitutes for reviewing ownership and file contents.
+
+## Verify locally installed Leaves
+
+Run `python audit_leaves.py "D:\Private-01\profile\leaves"` to check enabled
+packs without starting the game. The audit checks archive integrity, the
+expected host ABI, native entry files, duplicate IDs and dependencies.
+It ignores disabled packs and backups. A pass does not verify gameplay.
