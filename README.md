@@ -1,0 +1,135 @@
+# Playground | local release builder v3
+
+This is a source-only Windows kit for assembling a private Playground profile.
+It is not a download of the game, the engine, or the complete three-city mod.
+No binaries, packs, extracted assets or third-party source trees are included.
+
+See [MODULES.md](MODULES.md) for the 28 optional Leaves and their source
+requirements. This kit builds three: TV, Jetpack and swimming/climbing.
+It does not include or download any native module or game data.
+
+## Pick a route
+
+- **Build.cmd** compiles a private host and matching modules from a separate
+  local source checkout, then runs the assembly step. No prebuilt engine needed.
+- **Setup.cmd** assembles a profile using a trusted, already compiled engine.
+
+## Build locally from source
+
+Prerequisites: Windows x64 on a local volume supporting hard links, Python
+3.10+, CMake and Ninja on PATH, MSYS2 UCRT64 with GCC/G++, windres, OpenAL,
+mpg123, zlib and xz development files. Use a **trusted, complete Playground
+source checkout** with the Leaf v1 host, standalone path resolver, TV, Jetpack and
+swimming module targets, the required vendor sources (including Jolt and
+lodepng), plus its matching patched D3D11 librw source tree. This kit does not
+fetch them, and a vanilla engine or an older repository snapshot is insufficient.
+Build scripts run local code; inspect your inputs before building.
+
+Double-click **Build.cmd** and enter those paths, classic Vice City, optionally
+classic San Andreas, then two **new** local folders for the build and private
+output. Choose short paths under existing directories. For a preflight without
+running a compiler, supply the equivalent options in PowerShell:
+
+```powershell
+.\Build.cmd --source "D:\Dev\Playground" --librw "D:\Dev\renderer" --ucrt "D:\msys64\ucrt64" --vc "D:\Games\Vice City" --sa "D:\Games\San Andreas" --work "D:\Build-01" --out "D:\Private-01" --jobs 4 --dry-run
+```
+
+Remove `--dry-run` to compile. The build targets classic VC with OpenAL,
+D3D11 and expanded map streaming disabled. All three plugins compile against the
+new host; only TV is packaged when SA is omitted. The work tree is private
+and preserved for diagnostics on failure. No installation into the source
+checkout or original games is requested. Reuse the resulting engine and
+module DLLs with **Setup.cmd** if desired. No automatic game launch.
+
+### Private build log and checks
+
+To capture a local log, repeat the example above with fresh output paths,
+omit `--dry-run`, and append `*> "$env:TEMP\playground-build.log"` on that same
+PowerShell line. Check `$LASTEXITCODE` immediately afterward (zero indicates
+success). The log includes the four SHA-256 hashes and output folder. Keep
+it outside the repository: compiler diagnostics may include personal paths.
+
+In PowerShell, change the output path below to verify a completed assembly
+without launching it. Run from the kit folder:
+
+```powershell
+$dest = "D:\Private-01"
+Get-FileHash "$dest\engine\Leafie.exe", "$dest\engine\reVC.exe", "$dest\profile\leaves\*.leaf"
+python -B -c "from pathlib import Path; import sys,playground as p; root=Path(sys.argv[1]); p.verify_pe((root/'engine/Leafie.exe').read_bytes(),False); p.require((root/'engine/Leafie.exe').samefile(root/'engine/reVC.exe'),'engine alias missing'); [print(f.name,p.read_leaf(f)[:3]) for f in sorted((root/'profile/leaves').glob('*.leaf'))]" "$dest"
+```
+
+The local build check used Windows x64, UCRT64 GCC 16.2, CMake 3.31.12,
+Ninja 1.13.2, a complete working tree and its patched renderer. A clean
+compile and assembly with classic PC Vice City and San Andreas succeeded.
+Local archives were checked against the linked DLLs. Jetpack and swimming
+resources were compared to the existing private conversions. These are compile and packaging
+checks, **not** a game boot or gameplay test. This is not the expanded live
+world, its branding patches, or its complete Leaf set. Local PE outputs may
+differ across builds. Windows Media Foundation and legacy XInput 1.3 are
+runtime requirements for this tested configuration.
+
+## Setup from existing binaries
+
+1. Install Python 3.10+ on Windows x64. Only the standard library is used.
+2. Obtain your own **classic PC Vice City** installation and a compatible,
+   trusted **Playground D3D11** engine folder. The latter is a separate build
+   prerequisite, not the original game executable. It must contain reVC.exe
+   (or Leafie.exe), the matching runtime libraries and the Leaf v1 host
+   marker `e19f406-leaf-dx11-3`. Use a compatible checkout/toolchain and
+   matching module builds. An arbitrary upstream executable will not work.
+3. Double-click **Setup.cmd**. Supply game and engine folders, select optional
+   modules, then pick a **new** local folder outside this kit and every input.
+   Review the plan before confirming. No network or administrator access is needed.
+4. After successful assembly use **Start Playground.cmd** in the output.
+   Keep that whole directory private. It contains your local game content.
+
+For a noninteractive preview (PowerShell):
+
+```powershell
+.\Setup.cmd --vc "D:\Games\Vice City" --engine "D:\Build\engine" --out "D:\Playground-Test" --dry-run
+```
+
+Remove `--dry-run` to build. Optional arguments:
+
+- `--player "D:\Build\leaf_player.dll"` builds the TV Leaf. No videos included.
+- `--sa "D:\Games\San Andreas" --jetpack "D:\Build\leaf_jetpack.dll"`
+  builds the Jetpack Leaf from the classic PC VER2 archive and ANP3 animation bank.
+- `--sa "D:\Games\San Andreas" --traversal "D:\Build\leaf_traversal.dll"`
+  converts seven swimming clips from `anim/anim.img`, seven climbing clips
+  from `anim/ped.ifp`, and 18 pool surfaces from Vice City. Supply `--sa` once
+  when combining Jetpack and swimming. No project world files are reused.
+- Any module input can instead be a matching trusted local .leaf; the builder
+  reads only its matching DLL for the rebuild. It does not reuse donor artwork.
+- Repeat `--install "D:\PrivatePacks\name.leaf"` to stage already-built trusted
+  compatible Leaves. **A Leaf runs native code.** Structure checks are not a
+  security review. Only use files you trust and have permission to use.
+
+## Boundaries
+
+The VC check is a layout and file-format check, not DRM, a complete installation
+audit or proof of compatibility. Use an unmodified classic copy. Setup copies
+allowlisted game folders, not the original executable, saves, or loose mods.
+It builds into a temporary sibling and publishes the folder only after validation.
+An identical rerun is a no-op. A different or used destination is never replaced;
+build into another fresh folder. Keep the older folder to roll back.
+
+No full III, SA or Stories city conversion, Definitive Edition, PS2 or PSP
+installer is included. Full city adapters need separate ID remapping, collision,
+streaming and era integration. Existing Stories conversion work used local PS2
+disc data, not interchangeable PC installs or PSP files. Unsupported options
+fail rather than producing placeholder packages.
+
+## Provenance & checks
+
+New packaging, verification, launcher and conversion source only. The manifest
+contract follows Playground's Leaf v1 loader. The Jetpack recipe follows the
+project's local SA importer conventions: two sector-aligned resources plus
+the idle clip converted to ANPK with the VC skeleton. No game asset is encoded
+in this code. The Traversal recipe reads local model materials and geometry,
+keeps horizontal water surfaces and converts animation keys to VC bones.
+A host marker identifies an ABI family, **not** binary compatibility
+across all builds. Use the same revision for host and native modules.
+
+Run `python -B -m unittest test_builder` for local checks. Before committing,
+run `python -B check_source.py` and review the exact files staged. Neither the
+ignore rules nor the scanner substitutes for reviewing ownership and file contents.

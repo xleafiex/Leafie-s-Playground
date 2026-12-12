@@ -1,0 +1,13 @@
+# Deny by default. Add intentionally reviewed source files individually.
+*
+!/.gitignore
+!/README.md
+!/Setup.cmd
+!/playground.py
+!/jetpack.py
+!/check_source.py
+!/test_builder.py
+!/Build.cmd
+!/build_local.py
+!/traversal.py
+!/MODULES.md
