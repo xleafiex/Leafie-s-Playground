@@ -1,0 +1,178 @@
+--- /dev/null
++++ b/src/audio/PedHeadphones.h
+@@ -0,0 +1,34 @@
++#pragma once
++// Retail III default.ide: 33 fatmale02. The local era import prefixes the
++// model with iii_ and adds 5100. This is the only ProcessPedHeadphones ped.
++namespace PedHeadphones {
++constexpr int Model=5133;
++constexpr int SourceTag=0x40000000; // disjoint from normal pool references
++inline bool Tagged(int source){return source>=SourceTag;}
++inline int PickStation(unsigned seed,unsigned handle,unsigned count){
++ // Stable for this spawn. No shared gameplay random calls on the audio tick.
++ unsigned n=handle^(seed*0x9e3779b9u);
++ n^=n>>16;n*=0x7feb352du;n^=n>>15;n*=0x846ca68bu;n^=n>>16;
++ return count?int(n%count):-1;
++}
++inline float Strength(float distanceSquared){
++ // 8/127 at most; below the volume quantisation floor by about 3 metres.
++ if(!(distanceSquared>=0.f && distanceSquared<12.25f))return 0.f;
++ const float k=1.f-distanceSquared/12.25f;
++ return (8.f/69.f)*k*k/(1.f+distanceSquared*.45f);
++}
++// One low pass per planar mono buffer. No media is altered on disk.
++struct LowPass {
++ float memory[2]={0,0};
++ void Apply(short *samples,unsigned frames,unsigned channels,unsigned rate){
++  if(!rate||!samples||channels>2)return;
++  const float alpha=11310.f/(11310.f+float(rate)); // ~1.8 kHz RC
++  for(unsigned c=0;c<channels;++c){
++   short *p=samples+c*frames;
++   float v=memory[c];
++   for(unsigned i=0;i<frames;++i){v+=alpha*(float(p[i])-v);p[i]=short(v);}
++   memory[c]=v;
++  }
++ }
++};
++}
+--- a/src/audio/DoorRadio.h
++++ b/src/audio/DoorRadio.h
+@@ -1,3 +1,4 @@
++#include "PedHeadphones.h"
+ #include "Automobile.h"
+ #include "Pools.h"
+ #include "ModelInfo.h"
+@@ -77,11 +78,13 @@
+ namespace DriveBy {
+ // Existing slots: 0 = primary radio/Walkman/ambience, 1+2 = missions.
+ constexpr int slot=3;
++bool headphones=false;
++PedHeadphones::LowPass muffler;
+ int ref=-1,station=-1,volume=0;
+ float x=0,y=1,z=0;
+ void stop(){
+  Nearby::Select(-1,-1);
+  if(station>=0)SampleManager.StopStreamedFile(slot);
+- station=ref=-1;volume=0;
++ station=ref=-1;volume=0;headphones=false;muffler=PedHeadphones::LowPass{};
+ }
+ }
+--- a/src/audio/DoorRadio.inl
++++ b/src/audio/DoorRadio.inl
+@@ -48,12 +48,48 @@
+    float rank=power*(id==ref?1.25f:1.f);
+    if(rank>score){best=id;channel=tune;strength=power;score=rank;centre=spot;}
+   }
++#ifdef AUDIO_OAL
++  // Only borrow the secondary exterior stream when no vehicle is using it.
++  // The primary radio, portable player and mission streams stay independent.
++  if(best<0 && gLibertyRadioInUse && !gStoriesRadioInUse &&
++     LibertyCityProfile::At(ear.x,ear.y)){
++   auto *crowd=CPools::GetPedPool();
++   const CVector listener=ear+CVector(0,0,.48f);
++   for(int i=0;crowd && i< crowd->GetSize();++i){
++    auto *npc=crowd->GetSlot(i);
++    if(!npc || npc==ped || npc->GetModelIndex()!=PedHeadphones::Model ||
++       npc->bInVehicle || npc->DyingOrDead() || npc->bRemoveFromWorld ||
++       !npc->bIsVisible || npc->m_area!=ped->m_area || !npc->GetClump() ||
++       (npc->GetPosition()-ear).MagnitudeSqr()>sq(5.f) ||
++       !LibertyCityProfile::At(npc->GetPosition().x,npc->GetPosition().y))continue;
++    auto *hier=GetAnimHierarchyFromSkinClump(npc->GetClump());
++    if(!hier || !npc->m_pFrames[PED_HEAD])continue;
++    const int index=RpHAnimIDGetIndex(hier,npc->m_pFrames[PED_HEAD]->nodeID);
++    auto *matrices=RpHAnimHierarchyGetMatrixArray(hier);
++    if(index<0 || index>=hier->numNodes || !matrices)continue;
++    CVector head=matrices[index].pos;
++    // A culled skeleton can still hold its previous frame's world transform.
++    if((head-npc->GetPosition()).MagnitudeSqr()>sq(1.5f))continue;
++    const float power=PedHeadphones::Strength((head-listener).MagnitudeSqr());
++    const int handle=CPools::GetPedRef(npc);
++    if(handle<0 || !power)continue;
++    const int id=PedHeadphones::SourceTag|handle;
++    const float rank=power*(id==ref?1.25f:1.f);
++    if(rank>score && power*69.f>=.5f){
++     best=id;score=rank;strength=power;centre=head;
++     channel=PedHeadphones::PickStation(npc->m_randomSeed,handle,USERTRACK);
++    }
++   }
++  }
++#endif
+   if(best>=0)DoorRadio::direction(centre,ear,x,y,z);
+  }
+  if(best<0)DriveBy::stop();
+  else{
+-  if(station!=channel||!SampleManager.IsStreamPlaying(slot)){
++  const bool isHeadset=PedHeadphones::Tagged(best);
++  if(station!=channel||headphones!=isHeadset||!SampleManager.IsStreamPlaying(slot)){
+    if(station>=0)DriveBy::stop();
++   headphones=isHeadset;
+    Nearby::Select(best,channel);
+    SampleManager.SetStreamedFileLoopFlag(1,slot);
+    if(SampleManager.StartStreamedFile(channel,GetTrackStartPos(channel),slot))station=channel;
+--- a/src/audio/oal/stream.h
++++ b/src/audio/oal/stream.h
+@@ -95,6 +95,7 @@
+ 	bool   IsPlaying();
+ 	void   SetPause (bool bPause);
+ 	void   SetVolume(uint32 nVol);
++	void   SetQuietVolume(float level);
+ 	void   SetPan   (uint8 nPan);
+ 	void   SetPosMS (uint32 nPos); 
+ 	uint32 GetPosMS();
+--- a/src/audio/sampman_oal.cpp
++++ b/src/audio/sampman_oal.cpp
+@@ -40,6 +40,7 @@
+ #include "oal/aldlist.h"
+ #include "oal/channel.h"
+ #include "oal/stream.h"
++namespace DriveBy { extern bool headphones; }
+ 
+ #include "AudioManager.h"
+ #include "MusicManager.h"
+@@ -2141,7 +2142,12 @@
+ 				stream->SetVolume(m_nEffectsFadeVolume*nVolume*m_nEffectsVolume >> 14);
+ 		}
+ 		else
+-			stream->SetVolume((m_nMusicFadeVolume*nVolume*(uint32)(m_nMusicVolume * boostMult + m_nMusicVolume)) >> 14);
++			// At normal listening settings the legacy integer shift truncates
++			// quiet headphone leakage to silence, even a metre from the listener.
++			if (nStream == 3 && DriveBy::headphones)
++				stream->SetQuietVolume(m_nMusicFadeVolume * nVolume * m_nMusicVolume / 16384.f);
++			else
++				stream->SetVolume((m_nMusicFadeVolume*nVolume*(uint32)(m_nMusicVolume * boostMult + m_nMusicVolume)) >> 14);
+ 		
+ 		stream->SetPan(nPan);
+ 	}
+--- a/src/audio/oal/stream.cpp
++++ b/src/audio/oal/stream.cpp
+@@ -6,6 +6,8 @@
+ 
+ #ifdef AUDIO_OAL
+ #include "stream.h"
++#include "../PedHeadphones.h"
++namespace DriveBy { extern bool headphones; extern PedHeadphones::LowPass muffler; }
+ #include "sampman.h"
+ // Only the portable player's private bookmark needs the audible playhead.
+ // Count decoded mono frames that are still queued, including a short tail.
+@@ -1217,6 +1219,12 @@
+ 	alSource3f(m_pAlSources[i], AL_POSITION, x, y, z);
+ }
+ 
++void CStream::SetQuietVolume(float level)
++{
++ m_nVolume = uint32(level);
++ SetGain(level / MAX_VOLUME);
++}
++
+ void CStream::SetVolume(uint32 nVol)
+ {
+ 	m_nVolume = nVol;
+@@ -1296,6 +1304,8 @@
+ 		return false;
+ 	
+ 	uint32 channelSize = size / m_pSoundFile->GetChannels();
++ if(this==aStream[3] && DriveBy::headphones)
++  DriveBy::muffler.Apply((short*)m_pBuffer,channelSize/2,m_pSoundFile->GetChannels(),m_pSoundFile->GetSampleRate());
+  if(Walk::active && this==aStream[0])Walk::queuedFrames+=channelSize/2;
+ 
+ 

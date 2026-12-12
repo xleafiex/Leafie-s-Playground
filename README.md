@@ -235,3 +235,12 @@ controls patch. The world pickup does not replace the wearable models.
 Native testing verified model creation, duplicate prevention, on-foot
 collection, preserved weapon slots and ammo, and loading the three
 wearable models. The donor model and textures are not included.
+
+### GTA III headphone pedestrian
+
+`iii-headphone-ped.patch` makes the original headphone pedestrian leak
+a faint, low-pass-filtered GTA III station from his head. Each spawn keeps
+one station; the player radio stays on its own stream. The native muted
+test verified position and attenuation, silence at about 3 metres, and no
+headphone stream outside Liberty City or the GTA III era. No radio content
+or model data is part of this patch.
