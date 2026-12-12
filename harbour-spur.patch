@@ -1,0 +1,65 @@
+--- a/src/vehicles/Train.cpp
++++ b/src/vehicles/Train.cpp
+@@ -227,6 +227,10 @@
+ };
+ 
+ constexpr int NumRailRoutes = 6;
++// Private, open-ended siding. Never visible to ordinary nearest-rail or service searches.
++constexpr int HarbourSpur = NumRailRoutes;
++constexpr float HarbourClearance = 15.f; // locomotive + coupled tender and buffer
++constexpr float HarbourLength = 438.f;
+ // Tread radius of the installed BTTF III steel wheels, excluding the flange.
+ constexpr float RailWheelTreadRadius = 0.274f;
+ 
+@@ -239,6 +243,16 @@
+ 		        TotalLengthOfTrack_SAExtra[route - 1], ClosedTrack_SAExtra[route - 1]};
+ 	case 4: return {pTrackNodes, NumTrackNodes, TotalLengthOfTrack, true};
+ 	case 5: return {pTrackNodes_S, NumTrackNodes_S, TotalLengthOfTrack_S, true};
++    case HarbourSpur: {
++        if(!LibertyCityProfile::OpenWorld())return {};
++        // Harwood yard, clear of the parked rusted wagon, to the south portal.
++        static const CTrainNode siding[] = {
++            {CVector(8440.184f,24118.f,20.254f),0.f},
++            {CVector(8440.184f,24057.f,20.254f),61.f},
++            {CVector(8440.220f,23680.f,20.244f),HarbourLength}
++        };
++        return {siding,3,HarbourLength,false};
++    }
+ 	default: return {};
+ 	}
+ }
+@@ -1248,7 +1262,7 @@
+  // teleport to a remote rail network on a different map.
+  const float limit=maxDistance<0.f?35.f:std::min(maxDistance,120.f);
+  float best=limit*limit;
+- for(int id=0;id<NumRailRoutes;id++){
++ for(int id=0;id<NumRailRoutes+(preferredRoute==HarbourSpur?1:0);id++){
+   if((preferredRoute>=0 && id!=preferredRoute) || id==excludeRoute)continue;
+   const auto route=GetRailRoute(id);if(!route.IsValid())continue;
+   for(int i=0;i<(route.closed?route.count:route.count-1);i++){
+@@ -1321,6 +1335,7 @@
+   }
+  }
+  initial.owner=vehicle;initial.route=nearest.route;initial.distance=nearest.distance;
++ if(initial.route==HarbourSpur && (nearest.distance<HarbourClearance || nearest.distance>HarbourLength-HarbourClearance))return false;
+  // The authored path runs in the same direction as the service schedule.
+  // Coupling uses that direction even when the driver approached backwards.
+  initial.facing=1.f;
+@@ -1422,10 +1437,17 @@
+   }
+   speed=std::copysign(allowed,speed);
+  }
++ if(s->route==HarbourSpur){
++  const float remaining=Max(0.f,route.length-HarbourClearance-s->distance);
++  // Reserve the train nose; slow before the portal and stay stopped at the limit.
++  speed=Min(speed,std::sqrt(2.f*s->fullBrake*remaining));
++  if(dt>0.f)speed=Min(speed,remaining/dt);
++ }
+  const float requested=s->distance+speed*dt*s->facing;
+  const float next=route.NormalizeDistance(requested);
+  const float travel=route.closed?speed*dt:(next-s->distance)*s->facing;
+  s->distance=next;s->speed=!route.closed && next!=requested?0.f:speed;
++ if(s->route==HarbourSpur && next>=route.length-HarbourClearance-.0001f)s->speed=0.f;
+  const auto body=SampleRailBody(*vehicle,route,*s,f,r,u);
+  const float wheelRotation=-travel/(Max(f.Magnitude2D(),.1f)*s->profile.treadRadius);
+  for(int i=0;i<4;i++){

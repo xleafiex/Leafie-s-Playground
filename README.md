@@ -244,3 +244,14 @@ one station; the player radio stays on its own stream. The native muted
 test verified position and attenuation, silence at about 3 metres, and no
 headphone stream outside Liberty City or the GTA III era. No radio content
 or model data is part of this patch.
+
+### Harbour Tunnel backup Time Train
+
+Apply `harbour-spur.patch` to the host and `harbour-backup-train.patch`
+on top of `train-controls.patch` in the time-trains Leaf, with the matching
+wheel fix. The private Harwood route reuses the existing rails, is not used
+by any ambient train route, and keeps a buffered stop before the far portal.
+The parked backup is available from 1893 onward and does not duplicate
+itself. An isolated in-game test verified absence in 1892, one parked
+train in 1893, boarding, and 404 metres of travel to a clean endpoint stop.
+The donor train and map data are not included.

@@ -1,0 +1,80 @@
+--- a/leaf-modules/time-trains/TimeTrains.cpp
++++ b/leaf-modules/time-trains/TimeTrains.cpp
+@@ -59,7 +59,7 @@
+ struct Loaded{CVehicleModelInfo *info=nullptr;int txd=-1;bool ready=false;};Loaded models[2];
+ struct Engine{bool air=false,wasGravity=true,approach=false,ground=false,groundApproach=false;float visualClimb=0,nose=0,liftAge=0,vertical=0,heading=0,bank=0,speed=0,tailYaw=0,tailPitch=0,tailRoll=0,yv=0,pv=0,rv=0;int launchRoute=-1;float settling=0;
+  int kind,ref;RpClump *clump;TimeTrainRig::Rig rig;TimeTrainRailPose::Fit fit;CVector last;int target=19851026,hhmm=121;bool armed=false;
+- bool rcCoast=false,rcAbsent=false;int rcRoute=-1,rcDate=0,rcMinute=0;unsigned rcSent=0;bool transitHidden=false,wasVisible=true,wasRiderVisible=true;int transitPed=-1;bool hornHeld=false;bool soundedLift=false,soundedBoost=false;unsigned audioSequence=0;unsigned pulses=0,lastVapour=0;CVector leaveAt,leaveForward;
++ bool rcCoast=false,rcAbsent=false;int rcRoute=-1,rcDate=0,rcMinute=0;unsigned rcSent=0;bool transitHidden=false,wasVisible=true,wasRiderVisible=true;int transitPed=-1;bool harbourBackup=false,unclaimed=false;bool hornHeld=false;bool soundedLift=false,soundedBoost=false;unsigned audioSequence=0;unsigned pulses=0,lastVapour=0;CVector leaveAt,leaveForward;
+  std::array<CVector,10> railBursts{};bool curvedDeparture=false;
+  unsigned lastTick=0,lastChug=0,lastSteam=0,travelAt=0;unsigned jumps=0;float mph=0;std::string editing;
+  Engine(int k,int r,CAutomobile*v):kind(k),ref(r),clump(v->GetClump()),last(v->GetPosition()){}};
+@@ -97,16 +97,22 @@
+  CStreaming::ms_aInfoForModel[s.id].m_loadState=STREAMSTATE_LOADED;CStreaming::ms_aInfoForModel[s.id].m_flags|=STREAMFLAGS_DONT_REMOVE|STREAMFLAGS_SCRIPTOWNED;
+  m.ready=true;Log(k?"Time Train authentic DFF, TXD and collision loaded":"Rogers authentic DFF, TXD and collision loaded");return true;
+ }
+-bool Spawn(int k){
++// Explicit, non-service spur; older hosts return no pose and leave the menu alone.
++constexpr int HarbourRoute=6;
++const CVector HarbourParking(8440.184f,24099.f,20.254f);
++bool Spawn(int k,bool harbour=false){
+  auto *p=FindPlayerPed();if(!p||k<0||k>1||p->DyingOrDead()||CGameLogic::ActivePlayers>1||trains.size()>=16)return false;
+- CTrain::RailPose pose;if(!CTrain::FindNearestRailPose(p->GetPosition(),110,pose)){Help("No nearby railway. Move beside a Liberty City or San Andreas track.");return false;}
++ CTrain::RailPose pose;
++ if(harbour){
++  if(k!=1||!CTrain::FindNearestRailPose(HarbourParking,1.f,pose,HarbourRoute))return false;
++ }else if(!CTrain::FindNearestRailPose(p->GetPosition(),110,pose)){Help("No nearby railway. Move beside a Liberty City or San Andreas track.");return false;}
+  for(auto &item:trains){auto *other=Live(item.second);if(other){CTrain::RailPose op;float sp;const float minimum=(k?12.4f:10.9f)+(item.second.kind?12.4f:10.9f)+3.5f;if(CTrain::GetRailTelemetry(other,op,sp) && op.route==pose.route && (op.position-pose.position).MagnitudeSqr()<minimum*minimum){Help("This section is occupied. Move farther along the rail to spawn.");return false;}}}
+  if(!Load(k)){Help("Locomotive asset or free model slot is unavailable.");return false;}
+  Log("train spawn: allocate vehicle");auto *v=new CAutomobile(specs[k].id,MISSION_VEHICLE);auto at=pose.position;at.z+=specs[k].base;v->SetPosition(at);v->SetHeading(pose.forward.Heading());v->SetStatus(STATUS_ABANDONED);
+  Log("train spawn: world add");v->bHasBeenOwnedByPlayer=true;v->bEngineOn=true;v->m_area=p->m_area;v->m_nDoorLock=CARLOCK_UNLOCKED;CWorld::Add(v);
+  auto erase=[&](){CTrain::DetachRailVehicle(v);CWorld::Remove(v);delete v;return false;};
+  Log("train spawn: align");if(!CTrain::AlignVehicleToTrack(v,12.f,pose.route))return erase();
+- CTrain::RailDriveProfile profile;profile.frontAxle=specs[k].front;profile.rearAxle=specs[k].rear;profile.bodyAboveRail=specs[k].base;profile.treadRadius=specs[k].radius;profile.maxForwardMph=k?105:70;profile.maxReverseMph=15;
++ CTrain::RailDriveProfile profile;profile.frontAxle=specs[k].front;profile.rearAxle=specs[k].rear;profile.bodyAboveRail=harbour?1.462f:specs[k].base;profile.treadRadius=specs[k].radius;profile.maxForwardMph=k?105:70;profile.maxReverseMph=15;
+  if(!CTrain::ConfigureRailDrive(v,profile))return erase();
+  // The powered Time Train reaches 88 in about 15 s; Rogers tops out at 70.
+  // Both coast with their regulator closed; the rail DeLorean retains its own response.
+@@ -115,6 +121,7 @@
+  Log("train spawn: bind donor wheel and rod hierarchy");if(!e.rig.Bind(v->GetClump(),k==1)){trains.erase(id);return erase();}
+  if(railGuideReady)e.fit.Bind(v->GetClump(),k==1);
+  char msg[100];snprintf(msg,sizeof(msg),"%s spawned on rail route %d; %u wheels, %u rods bound",specs[k].name,pose.route,e.rig.wheels,e.rig.rods);Log(msg);
++ if(harbour){e.harbourBackup=e.unclaimed=true;v->bIsHandbrakeOn=true;v->bEngineOn=false;return true;}
+  Help(k?"Time Train: Enter Vehicle to board; R remote nearby. C flight/land, T date, Y arm.":"Rogers No. 131: Enter Vehicle near cab. Normal gas/brake; H whistle.");return true;
+ }
+ bool Board(Engine&e){auto*p=FindPlayerPed();auto*v=Live(e);if(!p||!v||e.rcAbsent||CWorld::Players[CWorld::PlayerInFocus].IsPlayerInRemoteMode()||p->bInVehicle||v->pDriver||e.mph>2)return false;
+@@ -343,10 +350,33 @@
+  }
+ }
+ #include "TimeTrainRemote.inl"
++void HarbourBackup(CPlayerPed *p,unsigned now){
++ static unsigned lastAttempt=0;
++ const auto offset=p->GetPosition()-HarbourParking;
++ const float d2=offset.MagnitudeSqr();
++ for(auto i=trains.begin();i!=trains.end();++i){
++  auto&e=i->second;if(!e.harbourBackup)continue;
++  auto *v=Live(e);if(!v)return;
++  if(e.unclaimed && (v->pDriver||v->m_nNumPassengers||e.ref==rcRef||e.rcAbsent||e.transitHidden||e.air||
++      (v->GetPosition()-HarbourParking).MagnitudeSqr2D()>1.f))e.unclaimed=false;
++  // Rewind only undoes an untouched parked find. Never delete a claimed traveller.
++  if(e.unclaimed && PlaygroundEra::Date()/10000<1893 && v->GetStatus()!=STATUS_WRECKED){
++   EndTrainSounds(e);CTrain::DetachRailVehicle(v);CWorld::Remove(v);delete v;trains.erase(i);
++  }
++  return;
++ }
++ if(d2>150.f*150.f||d2<20.f*20.f||fabsf(offset.z)>45.f||now-lastAttempt<1500||
++    p->DyingOrDead()||CCutsceneMgr::IsRunning()||PlaygroundEra::Date()/10000<1893)return;
++ lastAttempt=now;
++ int16 count=0;
++ CWorld::FindObjectsIntersectingCube(HarbourParking-CVector(2.8f,14.f,1.f),
++   HarbourParking+CVector(2.8f,14.f,5.4f),&count,1,nil,false,true,true,true,false);
++ if(!count)Spawn(1,true);
++}
+ void Update(){
+  const auto &camera=TheCamera.GetPosition();DonorAudio::Update(&camera.x,&TheCamera.GetForward().x,&TheCamera.GetUp().x,&camera.x,CTimer::GetIsPaused()||FrontEndMenuManager.m_bMenuActive,std::max(0.f,std::min(1.f,FrontEndMenuManager.m_PrefsSfxVolume/64.f)));
+  auto*p=FindPlayerPed();RCWatch(p);if(!p||CTimer::GetIsPaused()||CGameLogic::ActivePlayers>1||CReplay::IsPlayingBack())return;
+- unsigned now=CTimer::GetTimeInMilliseconds();bool focus=Focus(),use=focus&&CPad::GetPad(0)->ExitVehicleJustDown(),input=focus&&Hit('T'),arm=focus&&Hit('Y'),whistle=focus&&((GetAsyncKeyState('H')&0x8000)!=0||CPad::GetPad(0)->GetHorn()),fly=focus&&Hit('C');
++ unsigned now=CTimer::GetTimeInMilliseconds();HarbourBackup(p,now);bool focus=Focus(),use=focus&&CPad::GetPad(0)->ExitVehicleJustDown(),input=focus&&Hit('T'),arm=focus&&Hit('Y'),whistle=focus&&((GetAsyncKeyState('H')&0x8000)!=0||CPad::GetPad(0)->GetHorn()),fly=focus&&Hit('C');
+  for(auto i=trains.begin();i!=trains.end();){auto&e=i->second;auto*v=Live(e);if(!v||v->GetStatus()==STATUS_WRECKED){EndTrainSounds(e);if(v){if(e.transitHidden)HideTransit(e,v,false);if(e.air)v->bAffectedByGravity=e.wasGravity;CTrain::DetachRailVehicle(v);}i=trains.erase(i);continue;}++i;
+   if(v->pDriver!=p&&v->m_nDoorLock==CARLOCK_LOCKED_PLAYER_INSIDE)v->m_nDoorLock=CARLOCK_UNLOCKED;
+   if(e.rcAbsent){TrainWhistle(e,v,false,false);RCDue(e,v,now);continue;}bool remote=rcRef==e.ref;bool driving=remote||p->bInVehicle&&p->m_pMyVehicle==v&&v->pDriver==p;
