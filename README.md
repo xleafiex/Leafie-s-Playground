@@ -226,3 +226,12 @@ track data changed. The Blender scene and cooked assets are not in Git.
 control with the driver seat empty and avoids double-toggling when both
 plus keys are held. An isolated native run verified the keypad digits,
 Enter button, confirmation light, and the new destination on the display.
+
+### Vice City Walkman pickup
+
+`walkman-pickup.patch` uses the installed Vice City `pickupmusic` model for
+the optional Walkman Pickup debug action. Apply on top of the Walkman
+controls patch. The world pickup does not replace the wearable models.
+Native testing verified model creation, duplicate prevention, on-foot
+collection, preserved weapon slots and ammo, and loading the three
+wearable models. The donor model and textures are not included.

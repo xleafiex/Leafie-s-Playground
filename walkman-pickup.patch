@@ -1,0 +1,96 @@
+--- a/src/control/Pickups.cpp
++++ b/src/control/Pickups.cpp
+@@ -1400,6 +1400,62 @@
+ 	return (uint16)index;
+ }
+ 
++#if defined(LEAF_OPEN_WORLD) && defined(AUDIO_OAL)
++namespace Walk {
++void give();
++void help(const char *);
++void spawnPickup()
++{
++	auto *player = FindPlayerPed();
++	if (!player || player->DyingOrDead() || player->bInVehicle || CReplay::IsPlayingBack()) {
++		help("Walkman pickup: stand on foot first.");
++		return;
++	}
++	int model = -1;
++	auto *info = CModelInfo::GetModelInfo("pickupmusic", &model);
++	if (!info || model < 0 || model >= MODELINFOSIZE) {
++		help("Walkman pickup: pickupmusic is missing.");
++		return;
++	}
++	CVector pos = player->GetPosition() + player->GetForward() * 2.2f;
++	bool ground = false;
++	const float z = CWorld::FindGroundZFor3DCoord(pos.x, pos.y, pos.z + .5f, &ground);
++	if (!ground || Abs(z - player->GetPosition().z) > 3.f) {
++		help("Walkman pickup: find clear ground.");
++		return;
++	}
++	pos.z = z + .5f;
++	// Don't let the generic allocator evict money or other timed pickups.
++	bool room = false;
++	for (int i = 0; i < NUMGENERALPICKUPS; ++i) {
++		const auto &p = CPickups::aPickUps[i];
++		if (p.m_eType == PICKUP_NONE) room = true;
++		else if (p.m_eModelIndex == model && (p.m_vecPos-pos).MagnitudeSqr() < 1.f) {
++			help("Walkman pickup already here.");
++			return;
++		}
++	}
++	if (!room) { help("Walkman pickup: no free slots."); return; }
++	if (!CStreaming::HasModelLoaded(model)) {
++		CStreaming::RequestModel(model, STREAMFLAGS_PRIORITY | STREAMFLAGS_NOFADE);
++		CStreaming::LoadAllRequestedModels(false);
++	}
++	if (!CStreaming::HasModelLoaded(model) || !info->GetRwObject()) {
++		help("Walkman pickup: model unavailable.");
++		return;
++	}
++	const int handle = CPickups::GenerateNewOne(pos, model, PICKUP_ONCE, 0);
++	const int slot = CPickups::GetActualPickupIndex(handle);
++	if (slot < 0 || !CPickups::aPickUps[slot].m_pObject) {
++		if (slot >= 0) CPickups::RemovePickUp(handle);
++		help("Walkman pickup: couldn't create object.");
++		return;
++	}
++	help("Walk over the Walkman to collect it.");
++}
++}
++#endif
++
+ bool
+ CPickups::GivePlayerGoodiesWithPickUpMI(int16 modelIndex, int playerIndex)
+ {
+@@ -1408,6 +1464,13 @@
+ 	if (playerIndex <= 0) player = CWorld::Players[CWorld::PlayerInFocus].m_pPed;
+ 	else player = CWorld::Players[playerIndex].m_pPed;
+ 
++	#if defined(LEAF_OPEN_WORLD) && defined(AUDIO_OAL)
++	auto *pickupInfo = modelIndex >= 0 && modelIndex < MODELINFOSIZE ? CModelInfo::GetModelInfo(modelIndex) : nil;
++	if (pickupInfo && !strcmpi(pickupInfo->GetModelName(), "pickupmusic")) {
++		Walk::give();
++		return true;
++	}
++#endif
+ 	if (modelIndex == MI_PICKUP_ADRENALINE) {
+ 		player->m_bAdrenalineActive = true;
+ 		player->m_nAdrenalineTime = CTimer::GetTimeInMilliseconds() + 20000;
+--- a/src/audio/WalkmanAudio.h
++++ b/src/audio/WalkmanAudio.h
+@@ -64,7 +64,14 @@
+ WalkKeys keys;
+ WalkKeys::Action queued=WalkKeys::Idle;
+ bool remoteTap=false;
++#ifdef LEAF_OPEN_WORLD
++void spawnPickup();
++#endif
+ void input(CPed *p,bool allowed){
++#ifdef LEAF_OPEN_WORLD
++ static MenuEntry *pickupCommand=nil;
++ if(!pickupCommand)pickupCommand=DebugMenuAddCmd("Spawn|Weapons|Playground Weapons","Walkman Pickup",spawnPickup);
++#endif
+  if(!command)command=DebugMenuAddCmd("Spawn|Weapons|Playground Weapons","Walkman",give);
+  load();bank=RadioBankIndex(gLibertyRadioInUse,gSanAndreasRadioInUse,gStoriesRadioInUse);
+  const auto action=queued;queued=WalkKeys::Idle;
