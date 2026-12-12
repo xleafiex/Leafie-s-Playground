@@ -165,3 +165,10 @@ not apply it again.
   matching local menu artwork; that artwork is not uploaded here.
 
 Neither patch includes engine binaries, donor models, or audio.
+
+- `walkman-controls.patch` pairs a host update with its matching DeLorean
+  module. M toggles headphones, holding R changes station, Shift+R changes
+  the MP3 track, and tapping R retains remote control. An isolated in-game
+  run with timed input and generated MP3s passed mode changes, track
+  advancement and wrapping, and remote acquisition and release. Output was
+  muted, so this verifies decoder and control state, not listening quality.

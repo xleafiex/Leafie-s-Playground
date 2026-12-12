@@ -1,0 +1,112 @@
+--- /dev/null
++++ b/src/audio/WalkKeys.h
+@@ -0,0 +1,19 @@
++#pragma once
++struct WalkKeys {
++ enum Action{Idle,Remote,Toggle,Cycle,Next};
++ bool ready=false,wasM=true,wasR=true,armed=false;
++ unsigned start=0;
++ Action poll(unsigned now,bool ok,bool m,bool r,bool shift,bool ctrl,bool portable,bool ears,bool mp3){
++  const bool edgeM=m&&!wasM,edgeR=r&&!wasR;
++  wasM=m;wasR=r;
++  if(!ok||ctrl){ready=armed=false;return Idle;}
++  if(!ready){ready=!r&&!m;return Idle;}
++  if(edgeM&&portable){armed=false;return Toggle;}
++  if(edgeR){armed=true;start=now;}
++  if(!armed)return Idle;
++  if(shift){armed=false;return r&&ears&&mp3?Next:Idle;}
++  if(now-start>=450u){armed=false;return ears?Cycle:Idle;}
++  if(!r){armed=false;return Remote;}
++  return Idle;
++ }
++};
+--- a/src/audio/WalkmanAudio.h
++++ b/src/audio/WalkmanAudio.h
+@@ -57,22 +57,38 @@
+ }
+ void give(){
+  load();if(!s.mode){s.mode=1;save();}
+- help("Walkman: Shift+M headphones, Shift+J/K stations.");
++ help("Walkman: M headphones, hold R station, Shift+R next MP3.");
+ }
++
++#include "WalkKeys.h"
++WalkKeys keys;
++WalkKeys::Action queued=WalkKeys::Idle;
++bool remoteTap=false;
+ void input(CPed *p,bool allowed){
+  if(!command)command=DebugMenuAddCmd("Spawn|Weapons|Playground Weapons","Walkman",give);
+  load();bank=RadioBankIndex(gLibertyRadioInUse,gSanAndreasRadioInUse,gStoriesRadioInUse);
+- if(!p||p->DyingOrDead()||CTimer::GetIsPaused()||CReplay::IsPlayingBack()||TheCamera.m_WideScreenOn||CPad::GetPad(0)->DisablePlayerControls)return;
+- if(!s.mode)return;
+- auto *pad=CPad::GetPad(0);
+- if(!pad->GetLeftShift()&&!pad->GetRightShift()&&!pad->GetShift())return;
+- if(pad->GetCharJustDown('M')){
+-  s.mode=3-s.mode;save();help(s.mode==1?"Walkman: headphones down":allowed?"Walkman: headphones on":"Walkman: paused for vehicle radio");return;
++ const auto action=queued;queued=WalkKeys::Idle;
++ if(!s.mode||!allowed||!p||p->DyingOrDead()||CTimer::GetIsPaused()||CReplay::IsPlayingBack()||TheCamera.m_WideScreenOn||CPad::GetPad(0)->DisablePlayerControls)return;
++ if(action==WalkKeys::Toggle){
++  s.mode=3-s.mode;save();help(s.mode==1?"Walkman: headphones down":"Walkman: headphones on");return;
+  }
+- if(allowed&&s.mode==2){
+-  if(pad->GetCharJustDown('K'))step(1);
+-  if(pad->GetCharJustDown('J'))step(-1);
++ if(s.mode!=2)return;
++ if(action==WalkKeys::Cycle){step(1);save();}
++ if(action==WalkKeys::Next&&active&&playing==USERTRACK&&s.station[bank]==USERTRACK&&_bIsMp3Active&&_pMP3List){
++  auto *e=_pMP3List;
++  for(unsigned i=0;e&&i<_CurMP3Index;++i)e=e->pNext;
++  auto *next=e&&e->pNext?e->pNext:_pMP3List;
++  stop();s.hash=key(next);s.offset=0;save();
+  }
+ }
+ }
+-
++#ifdef _WIN32
++extern "C" __declspec(dllexport) bool PlaygroundRemoteTap(){return Walk::remoteTap;}
++void WalkPoll(unsigned now,bool ok,bool m,bool r,bool shift,bool ctrl){
++ using namespace Walk;
++ auto &pi=CWorld::Players[CWorld::PlayerInFocus];
++ const bool portable=s.mode&&!pi.m_pRemoteVehicle&&!pi.IsPlayerInRemoteMode()&&!TheCamera.m_WideScreenOn&&!CPad::GetPad(0)->DisablePlayerControls;
++ queued=keys.poll(now,ok&&!CTimer::GetIsPaused()&&!CReplay::IsPlayingBack(),m,r,shift,ctrl,portable,portable&&s.mode==2&&active,playing==USERTRACK);
++ remoteTap=queued==WalkKeys::Remote;
++}
++#endif
+--- a/src/leaf/LeafMods.cpp
++++ b/src/leaf/LeafMods.cpp
+@@ -32,6 +32,10 @@
+ #endif
+ #include <windows.h>
+ #include "LeafArchiveDiscovery.h"
++#include "Frontend.h"
++#ifdef AUDIO_OAL
++extern void WalkPoll(unsigned,bool,bool,bool,bool,bool);
++#endif
+ 
+ namespace {
+ // ZIP32 offsets bound each archive; the mirror texture budget does not apply
+@@ -968,6 +972,11 @@
+ }
+ void PreInput() {
+     PollPackageChanges();
++#ifdef AUDIO_OAL
++    DWORD pid=0;GetWindowThreadProcessId(GetForegroundWindow(),&pid);
++    WalkPoll(GetTickCount(),pid==GetCurrentProcessId()&&!FrontEndMenuManager.m_bMenuActive&&!SpawnMenuOpen()&&!CCutsceneMgr::IsRunning(),
++      GetAsyncKeyState('M')&0x8000,GetAsyncKeyState('R')&0x8000,GetAsyncKeyState(VK_SHIFT)&0x8000,GetAsyncKeyState(VK_CONTROL)&0x8000);
++#endif
+     for (size_t n = 0; n < g_packages.size(); ++n) {
+         Package &package = *g_packages[n];
+         if (!DependenciesActive(package) || !package.preInput) continue;
+--- a/leaf-modules/delorean/RemoteRuntime.h
++++ b/leaf-modules/delorean/RemoteRuntime.h
+@@ -137,7 +137,9 @@
+     if(remote.active&&(!RemoteValid()||CCutsceneMgr::IsRunning()||CReplay::IsPlayingBack()))StopRemote();
+     remote.input={};
+     if(DropDeLoreanSignal()||!available)return;
+-    if(edge&&!(GetAsyncKeyState(VK_CONTROL)&0x8000)&&!(GetAsyncKeyState(VK_SHIFT)&0x8000)&&!cinematicTravel.active){
++    using RemoteTapFn=bool(*)();
++    static auto tap=reinterpret_cast<RemoteTapFn>(GetProcAddress(GetModuleHandleW(nullptr),"PlaygroundRemoteTap"));
++    if((tap?tap():edge)&&!(GetAsyncKeyState(VK_CONTROL)&0x8000)&&!(GetAsyncKeyState(VK_SHIFT)&0x8000)&&!cinematicTravel.active){
+         ToggleNearestTimeMachineRemote();
+     }
+     if(!RemoteValid()||cinematicTravel.active)return;
