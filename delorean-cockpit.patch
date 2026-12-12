@@ -1,0 +1,35 @@
+--- a/leaf-modules/delorean/Delorean.cpp
++++ b/leaf-modules/delorean/Delorean.cpp
+@@ -2683,12 +2683,16 @@
+     const bool occupied=FindPlayerVehicle()==car;
+     const uint32 keypadNow=CTimer::GetTimeInMilliseconds();
+     auto held=[&](int key){return focused && occupied && !cinematicTravel.active && (GetAsyncKeyState(key)&0x8000)!=0;};
+-    // Donor Keypad.txt moves each numbered key while either binding is held.
++    // Remote input accepts destinations even with an empty driver seat.
++    // Keep unrelated controls (horn, signals, windows) occupant-only.
++    const bool canUseKeypad=focused && !cinematicTravel.active &&
++        (occupied || (RemoteActive() && Car()==car));
++    auto keypadHeld=[&](int key){return canUseKeypad && (GetAsyncKeyState(key)&0x8000)!=0;};
+     for(int i=0;i<10;++i){
+         const std::string frame="tcdkeypadbutton"+std::to_string(i);
+-        SetLocalPosition(frame.c_str(),CVector(0,(held('0'+i)||held(VK_NUMPAD0+i))?.005f:0,0));
+-    }
+-    SetLocalPosition("tcdkeypadbuttonenter",CVector(0,(held(VK_SUBTRACT)||held(VK_OEM_MINUS))?.002f:0,0));
++        SetLocalPosition(frame.c_str(),CVector(0,(keypadHeld('0'+i)||keypadHeld(VK_NUMPAD0+i))?.005f:0,0));
++    }
++    SetLocalPosition("tcdkeypadbuttonenter",CVector(0,(keypadHeld(VK_SUBTRACT)||keypadHeld(VK_OEM_MINUS))?.002f:0,0));
+     if(circuits && keypadNow<keypadConfirmUntil) hidden.erase("tcdkeypadenterlighton");
+     else hidden.insert("tcdkeypadenterlighton");
+     timeCircuitShutterPending+=dt;
+@@ -3204,7 +3208,10 @@
+     // Donor TimeCircuits/Keypad.s: NumPad + toggles the time-circuit power
+     // switch.  The switch is independent from the destination keypad and
+     // immediately gates the display, flux animation, and time-travel trigger.
+-    if(variant!=0&&(Press(VK_ADD) || Press(VK_OEM_PLUS))) {
++    // Always consume both edges: short-circuiting retriggers the other + next frame.
++    const bool keypadPlus=Press(VK_ADD);
++    const bool rowPlus=Press(VK_OEM_PLUS);
++    if(variant!=0&&(keypadPlus || rowPlus)) {
+         circuits=!circuits;
+         displayStartupActive=true;
+         displayStartupStarted=CTimer::GetTimeInMilliseconds();

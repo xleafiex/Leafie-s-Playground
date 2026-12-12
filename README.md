@@ -219,3 +219,10 @@ triangles and pivot bytes and writes to a new file only.
 The mesh reproduced byte for byte and passed the isolated San Andreas
 stock-rail rollout, rail coupling, and wagon removal sequence. No stock
 track data changed. The Blender scene and cooked assets are not in Git.
+
+### DeLorean cockpit controls
+
+`delorean-cockpit.patch` animates the time-circuit keypad during remote
+control with the driver seat empty and avoids double-toggling when both
+plus keys are held. An isolated native run verified the keypad digits,
+Enter button, confirmation light, and the new destination on the display.
