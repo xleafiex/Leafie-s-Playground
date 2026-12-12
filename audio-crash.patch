@@ -1,0 +1,114 @@
+--- a/src/audio/AudioLogic.cpp
++++ b/src/audio/AudioLogic.cpp
+@@ -743,6 +743,22 @@
+      false, false, false, false, true, true, true,  true,  true, true, true, true, true, true,  true,  true,  true, false, false, false, false, false},
+ };
+ 
++// VehicleSoundModel also accepts add-on model IDs. Some have no stock
++// counterpart, so resolve at the boundary before indexing VC audio settings.
++static int32 ResolveVehicleAudioTableIndex(int32 soundModel, int32 vehicleType)
++{
++	const int32 index = soundModel - MI_FIRST_VEHICLE;
++	if (index >= 0 && index < ARRAY_SIZE(aVehicleSettings))
++		return index;
++	switch (vehicleType) {
++	case VEHICLE_TYPE_BIKE:  return PCJ600;
++	case VEHICLE_TYPE_BOAT:  return SPEEDER;
++	case VEHICLE_TYPE_HELI:  return MAVERICK;
++	case VEHICLE_TYPE_PLANE: return SKIMMER;
++	default:                 return SENTINEL;
++	}
++}
++
+ void cAudioManager::ProcessVehicle(CVehicle* veh)
+ {
+ 	// Locomotives use package-owned rail, whistle, wheel and jump SFX.
+@@ -774,11 +790,12 @@
+ 		// The stock vehicle sound table ends at Vice City's last model. Use a
+ 		// safe bike entry for BMX one-shots; the bike branch below omits engine
+ 		// and horn sounds entirely.
+-		params.m_nIndex = IsBicycleModel(veh->m_modelIndex) ?
+-			MI_PCJ600 - MI_FIRST_VEHICLE : IsJetSkiModel(veh->m_modelIndex) ?
+-			MI_DINGHY - MI_FIRST_VEHICLE : IsSaVehicleModel(veh->m_modelIndex) ?
+-			(veh->m_modelIndex==MI_QUAD?MI_BFINJECT:MI_RCBANDIT)-MI_FIRST_VEHICLE :
+-			PlaygroundEra::VehicleSoundModel(veh->m_modelIndex) - MI_FIRST_VEHICLE;
++		const int32 soundModel = IsBicycleModel(veh->m_modelIndex) ?
++			MI_PCJ600 : IsJetSkiModel(veh->m_modelIndex) ?
++			MI_DINGHY : IsSaVehicleModel(veh->m_modelIndex) ?
++			(veh->m_modelIndex==MI_QUAD?MI_BFINJECT:MI_RCBANDIT) :
++			PlaygroundEra::VehicleSoundModel(veh->m_modelIndex);
++		params.m_nIndex = ResolveVehicleAudioTableIndex(soundModel, veh->m_vehType);
+ 		if (veh->GetStatus() == STATUS_SIMPLE)
+ 			params.m_fVelocityChange = veh->AutoPilot.m_fMaxTrafficSpeed * 0.02f;
+ 		else
+--- a/src/audio/sampman_oal.cpp
++++ b/src/audio/sampman_oal.cpp
+@@ -1449,7 +1449,7 @@
+ cSampleManager::IsPedCommentLoaded(uint32 nComment)
+ {
+     if(SaPedSpeech::Imported(nComment)&&!SanAndreasSpeech::Get(nComment))return false;
+-    ASSERT( nComment < TOTAL_AUDIO_SAMPLES || SaPedSpeech::Imported(nComment) );
++    if (nComment >= TOTAL_AUDIO_SAMPLES && !SaPedSpeech::Imported(nComment)) return false;
+ 	
+ 	int8 slot;
+ 
+@@ -1490,7 +1490,7 @@
+ bool
+ cSampleManager::LoadPedComment(uint32 nComment)
+ {
+-    ASSERT( nComment < TOTAL_AUDIO_SAMPLES || SaPedSpeech::Imported(nComment) );
++    if (nComment >= TOTAL_AUDIO_SAMPLES && !SaPedSpeech::Imported(nComment)) return false;
+ 	
+ 	if ( CTimer::GetIsCodePaused() )
+ 		return false;
+@@ -1560,7 +1560,7 @@
+ cSampleManager::GetSampleBaseFrequency(uint32 nSample)
+ {
+     if(SaPedSpeech::Imported(nSample)){const auto *sample=SanAndreasSpeech::Get(nSample);return sample?sample->rate:0;}
+-	ASSERT( nSample < TOTAL_AUDIO_SAMPLES );
++	if (nSample >= TOTAL_AUDIO_SAMPLES) return 0;
+ 	return m_aSamples[nSample].nFrequency;
+ }
+ 
+@@ -1568,7 +1568,7 @@
+ cSampleManager::GetSampleLoopStartOffset(uint32 nSample)
+ {
+     if(SaPedSpeech::Imported(nSample))return 0;
+-	ASSERT( nSample < TOTAL_AUDIO_SAMPLES );
++	if (nSample >= TOTAL_AUDIO_SAMPLES) return 0;
+ 	return m_aSamples[nSample].nLoopStart;
+ }
+ 
+@@ -1576,7 +1576,7 @@
+ cSampleManager::GetSampleLoopEndOffset(uint32 nSample)
+ {
+     if(SaPedSpeech::Imported(nSample))return -1;
+-	ASSERT( nSample < TOTAL_AUDIO_SAMPLES );
++	if (nSample >= TOTAL_AUDIO_SAMPLES) return -1;
+ 	return m_aSamples[nSample].nLoopEnd;
+ }
+ 
+@@ -1584,7 +1584,7 @@
+ cSampleManager::GetSampleLength(uint32 nSample)
+ {
+     if(SaPedSpeech::Imported(nSample)){const auto *sample=SanAndreasSpeech::Get(nSample);return sample?sample->bytes/sizeof(uint16):0;}
+-	ASSERT( nSample < TOTAL_AUDIO_SAMPLES );
++	if (nSample >= TOTAL_AUDIO_SAMPLES) return 0;
+ 	return m_aSamples[nSample].nSize / sizeof(uint16);
+ }
+ 
+@@ -1681,11 +1681,12 @@
+ 	
+ 	uintptr addr;
+     const auto *nativeSpeech=SanAndreasSpeech::Get(nSfx);
+-    if(SaPedSpeech::Imported(nSfx)&&!nativeSpeech)return false;
++    // Imported vocals have a separate bank; never index stock metadata for them.
++    if (nSfx >= TOTAL_AUDIO_SAMPLES && !nativeSpeech) return false;
+ 	
+ 	if ( nSfx < SAMPLEBANK_MAX )
+ 	{
+-		if ( !IsSampleBankLoaded(nBank) )
++		if ( nBank >= MAX_SFX_BANKS || !IsSampleBankLoaded(nBank) )
+ 			return false;
+ 		
+ 		addr = nSampleBankMemoryStartAddress[nBank] + m_aSamples[nSfx].nOffset - m_aSamples[BankStartOffset[nBank]].nOffset;

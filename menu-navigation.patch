@@ -1,0 +1,40 @@
+--- a/src/core/Frontend.cpp
++++ b/src/core/Frontend.cpp
+@@ -377,7 +377,9 @@
+ 
+ 	for (int i = 0; i < NUM_MENUROWS; i++) {
+ 		if (aScreens[prevPage].m_aEntries[i].m_Action >= MENUACTION_NOTHING) { // CFO check
+-			if (aScreens[prevPage].m_aEntries[i].m_TargetMenu == m_nCurrScreen) {
++			// Resume's empty target is zero, also the page ID for Stats.
++            if (aScreens[prevPage].m_aEntries[i].m_Action == MENUACTION_RESUME) continue;
++            if (aScreens[prevPage].m_aEntries[i].m_TargetMenu == m_nCurrScreen) {
+ 				return i;
+ 			}
+ 		}
+@@ -2289,7 +2291,25 @@
+     switch(page){
+     case MENUPAGE_PAUSE_MENU:count=7;for(int i=0;i<count;i++)rows[i]=i;break;
+     case MENUPAGE_NEW_GAME:title=0;count=4;for(int i=0;i<4;i++)rows[i]=9+i;break;
+-    case MENUPAGE_OPTIONS:title=1;count=6;for(int i=0;i<5;i++)rows[i]=15+i;rows[5]=12;break;
++    case MENUPAGE_OPTIONS:
++        title=1;
++        for(count=0;count<9;++count){
++            const auto &item=aScreens[page].m_aEntries[count];
++            if(item.m_Action==MENUACTION_NOTHING)break;
++            if(item.m_Action==MENUACTION_GOBACK){rows[count]=12;continue;}
++            switch(item.m_TargetMenu){
++            case MENUPAGE_CONTROLLER_PC: rows[count]=15;break;
++            case MENUPAGE_SOUND_SETTINGS: rows[count]=16;break;
++            case MENUPAGE_DISPLAY_SETTINGS: rows[count]=17;break;
++#ifdef GRAPHICS_MENU_OPTIONS
++            case MENUPAGE_GRAPHICS_SETTINGS: rows[count]=31;break;
++#endif
++            case MENUPAGE_LANGUAGE_SETTINGS: rows[count]=18;break;
++            case MENUPAGE_SKIN_SELECT: rows[count]=19;break;
++            default: rows[count]=21;break;
++            }
++        }
++        break;
+     case MENUPAGE_CHOOSE_LOAD_SLOT:case MENUPAGE_CHOOSE_DELETE_SLOT:
+         title=page==MENUPAGE_CHOOSE_LOAD_SLOT?2:3;count=9;
+         for(int i=0;i<8;i++)rows[i]=21;

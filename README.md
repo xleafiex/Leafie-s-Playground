@@ -149,3 +149,19 @@ the sandbox, and remained running through a 12-second observation window.
 Separate source-level checks passed for jetpack flight, hoverboard water
 movement, swimming/ramp behavior, bicycle riding, and train model normalization.
 These results do not establish that every feature works in live gameplay.
+
+### Engine fixes for a compatible local checkout
+
+These source patches are separate from the installer and from the legacy
+branch. Review them and use `git apply --check` against your local engine
+source before applying. A checkout that already includes the fix should
+not apply it again.
+
+- `audio-crash.patch` bounds the stock vehicle audio table and rejects
+  invalid OpenAL sample metadata. An isolated native test passed 142 checks.
+- `menu-navigation.patch` aligns rendered Options rows with the active menu
+  and corrects the Stats Back target. Native scripted Options, Map, Stats
+  and Briefs navigation passed. The Graphics label needs row 31 in the
+  matching local menu artwork; that artwork is not uploaded here.
+
+Neither patch includes engine binaries, donor models, or audio.
