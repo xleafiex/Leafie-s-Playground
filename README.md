@@ -172,3 +172,10 @@ Neither patch includes engine binaries, donor models, or audio.
   run with timed input and generated MP3s passed mode changes, track
   advancement and wrapping, and remote acquisition and release. Output was
   muted, so this verifies decoder and control state, not listening quality.
+
+- `tv-playback.patch` discovers new recordings while the TV is running,
+  skips unreadable files, and adds channel, fullscreen, and volume controls.
+  An isolated native run used synthetic 720p video, decoded audio through a
+  muted output, switched to a clip added during playback, and exited TV
+  controls without stopping the video. JVC camera recording is separate
+  and is not implemented by this patch.

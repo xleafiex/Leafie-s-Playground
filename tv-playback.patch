@@ -1,0 +1,198 @@
+--- a/leaf-modules/player/Player.cpp
++++ b/leaf-modules/player/Player.cpp
+@@ -12,7 +12,6 @@
+ #include <cmath>
+ #include <cstdint>
+ #include <cstring>
+-#include <random>
+ #include <string>
+ #include <vector>
+ #include "common.h"
+@@ -60,7 +59,9 @@
+ const LeafHost *host=nullptr;
+ std::wstring videoDirectory;
+ std::vector<std::wstring> videos;
+-std::mt19937 rng;
++unsigned volumeSteps=10;
++uint32_t volumeChangedAt=0;
++bool showVolume=false;
+ IMFSourceReader *reader=nullptr;
+ IMFSourceReader *audioReader=nullptr;
+ rw::Raster *raster=nullptr;
+@@ -76,7 +77,7 @@
+ bool powered=false,playing=false,focused=false,shoulder=false;
+ CVector focusPosition;
+ uint32_t clockBase=0,nextModelCheck=0,tabStartedAt=0;
+-bool tabTracked=false,tabTurnedOff=false;
++bool tabTracked=false,tabConsumed=false;
+ // Hold close to three quarters of a second of decoded TV audio so a slower video
+ // decode frame cannot empty the OpenAL queue and leave the TV silent.
+ ALuint source=0,buffers[32]={};
+@@ -455,32 +456,39 @@
+     if(!focused)return;
+     CPad::GetPad(0)->SetEnablePlayerControls(controlMask);
+     TheCamera.bLeafArcadeShoulder=false;
+-    focused=false;shoulder=false;
++    focused=false;shoulder=false;showVolume=false;
+ }
+ void PowerOff(){
+     ExitFocus();powered=false;playing=false;CloseVideo();
+     RestoreScreen();
+ }
+-void ChangeChannel(){
+-    if(videos.size()<2)return;
+-    size_t next=channel;
+-    std::uniform_int_distribution<size_t> pick(0,videos.size()-2);
+-    next=(channel+1+pick(rng))%videos.size();
+-    if(!OpenVideo(next,0))return;
+-    if(duration>3*second){
+-        std::uniform_int_distribution<LONGLONG> timestamp(0,duration-2*second);
+-        const LONGLONG at=timestamp(rng);OpenVideo(next,at);
+-    }
++// Discover finalized recordings on demand. Never start a home movie mid-clip.
++void ChangeChannel(bool forward){
++    const auto previous=channel<videos.size()?videos[channel]:std::wstring();
++    const LONGLONG resume=playhead+LONGLONG(CTimer::GetTimeInMilliseconds()-clockBase)*10000;
++    FindVideos();
++    if(videos.empty()){PowerOff();return;}
++    const size_t count=videos.size();
++    const auto current=std::find(videos.begin(),videos.end(),previous);
++    if(count==1 && current!=videos.end()){channel=0;return;}
++    size_t next=current==videos.end()?(forward?count-1:0):size_t(current-videos.begin());
++    for(size_t attempt=0;attempt<count;++attempt){
++        next=forward?(next+1)%count:(next+count-1)%count;
++        if(OpenVideo(next,videos[next]==previous?resume:0))return;
++    }
++    PowerOff();
+ }
+ void FocusTV(CEntity *entity,CPad *pad){
+     if(!entity)return;
+-    if(!powered && videos.empty()){
++    if(!powered || !playing || !reader){
+         FindVideos();if(videos.empty()){Log("no videos found in leaves/videos");return;}
+     }
+     const CVector center=ScreenCenter(entity);
+     if(!powered || !playing || !reader){
+         focusPosition=center;powered=true;playing=true;
+-        if(!OpenVideo(0,0)){PowerOff();return;}
++        size_t next=0;
++        while(next<videos.size() && !OpenVideo(next,0))++next;
++        if(next==videos.size()){PowerOff();return;}
+     }else focusPosition=center;
+     RestoreScreen();BindScreen();
+     focused=true;shoulder=true;pad->SetDisablePlayerControls(controlMask);
+@@ -493,19 +501,21 @@
+     const bool tabDown=pad->GetTab();
+     const bool tabPressed=pad->GetTabJustDown();
+     if(tabPressed && (focused || Closest(interactRange))){
+-        tabTracked=true;tabTurnedOff=false;tabStartedAt=now;
++        tabTracked=true;tabConsumed=false;tabStartedAt=now;
+         CPad::OldKeyState.TAB=CPad::NewKeyState.TAB;
+     }
+-    if(tabTracked && tabDown && powered && !tabTurnedOff && uint32_t(now-tabStartedAt)>=650){
+-        PowerOff();tabTurnedOff=true;
++    if(tabTracked && tabDown && !tabConsumed && uint32_t(now-tabStartedAt)>=650){
++        tabConsumed=true;
++        if(!focused)FocusTV(Closest(interactRange),pad);
++        if(focused){shoulder=false;TheCamera.bLeafArcadeShoulder=false;}
+         CPad::OldKeyState.TAB=CPad::NewKeyState.TAB;
+-        Log("TV powered off (Tab held)");return;
++        return;
+     }
+     if(tabTracked && !tabDown){
+-        const bool wasPowerOff=tabTurnedOff;
+-        tabTracked=false;tabTurnedOff=false;
++        const bool wasConsumed=tabConsumed;
++        tabTracked=false;tabConsumed=false;
+         CPad::OldKeyState.TAB=CPad::NewKeyState.TAB;
+-        if(wasPowerOff)return;
++        if(wasConsumed)return;
+         if(focused){ExitFocus();Log("left TV controls; playback continues");return;}
+         FocusTV(Closest(interactRange),pad);return;
+     }
+@@ -513,7 +523,13 @@
+     if(focused){
+         if(pad->GetCharJustDown('V')){
+             shoulder=!shoulder;TheCamera.bLeafArcadeShoulder=false;
+-        }else if(pad->GetLeftJustDown()||pad->GetRightJustDown())ChangeChannel();
++        }else if(pad->GetLeftJustDown())ChangeChannel(false);
++        else if(pad->GetRightJustDown())ChangeChannel(true);
++        else if(pad->GetUpJustDown() || pad->GetDownJustDown()){
++            if(pad->GetUpJustDown()){if(volumeSteps<10)++volumeSteps;}
++            else if(volumeSteps)--volumeSteps;
++            volumeChangedAt=now;showVolume=true;
++        }else if(pad->GetCharJustDown('P'))PowerOff();
+         return;
+     }
+ }
+@@ -533,14 +549,14 @@
+     if(!powered)return;
+     CPlayerPed *ped=FindPlayerPed();
+     CEntity *entity=FindAt(focusPosition,1.f);
+-    if(!ped||!entity){if(playing){playhead+=(now-clockBase)*10000;playing=false;StopAudio();}ExitFocus();return;}
++    if(!ped||!entity){if(playing){playhead+=(now-clockBase)*10000LL;playing=false;StopAudio();}ExitFocus();return;}
+     const float distance=(ped->GetPosition()-focusPosition).Magnitude();
+     if(focused){
+         if(distance>interactRange+1.f)ExitFocus();
+         else if(shoulder)UpdateShoulder(entity,ped);
+     }
+     if(distance>pauseRange||FrontEndMenuManager.m_bMenuActive){
+-        if(playing){playhead+=(now-clockBase)*10000;playing=false;StopAudio();Log("paused out of range");}
++        if(playing){playhead+=(now-clockBase)*10000LL;playing=false;StopAudio();Log("paused out of range");}
+         return;
+     }
+     if(!playing){playing=true;clockBase=now;SeekAudio(playhead);if(audioChannels)StartAudio();Log("resumed TV video");}
+@@ -553,9 +569,9 @@
+             DotProduct(delta,TheCamera.GetRight())/distance)):0.f;
+         const float attenuation=distance<=3.f?1.f:std::pow(1.f+0.045f*(distance-3.f),-1.7f);
+         alSource3f(source,AL_POSITION,pan*.8f,0.f,1.f);
+-        alSourcef(source,AL_GAIN,std::max(0.f,std::min(1.f,FrontEndMenuManager.m_PrefsSfxVolume/64.f))*attenuation);
+-    }
+-    DecodeTo(playhead+(now-clockBase)*10000+second/25);
++        alSourcef(source,AL_GAIN,std::max(0.f,std::min(1.f,FrontEndMenuManager.m_PrefsSfxVolume/64.f))*attenuation*(volumeSteps*.1f));
++    }
++    DecodeTo(playhead+(now-clockBase)*10000LL+second/25);
+     if(source){RecycleAudio();DecodeAudioTo();RecycleAudio();}
+     const float hour=CClock::GetHours()+CClock::GetMinutes()/60.f;
+     const float night=(hour<6.f||hour>20.f)?1.f:hour<8.f?(8.f-hour)*.5f:hour>18.f?(hour-18.f)*.5f:0.f;
+@@ -623,17 +639,27 @@
+     rw::SetRenderState(rw::ALPHATESTFUNC,alphaTest);
+     for(int i=0;i<8;++i)RwRenderStateSet(states[i],saved[i]);
+ }
+-void DrawLate(){
++void DrawFullscreen(){
+     if(!focused||shoulder||!texture||FrontEndMenuManager.m_bMenuActive)return;
+     const float aspect=float(width)/float(height);
+-    const float h=std::min(SCREEN_HEIGHT*.76f,SCREEN_WIDTH*.82f/aspect);
++    const float h=std::min(float(SCREEN_HEIGHT),float(SCREEN_WIDTH)/aspect);
+     const float w=h*aspect,left=(SCREEN_WIDTH-w)*.5f,top=(SCREEN_HEIGHT-h)*.5f;
+     CSprite2d::DrawRect(CRect(0,0,SCREEN_WIDTH,SCREEN_HEIGHT),CRGBA(6,7,9,255));
+-    CSprite2d::DrawRect(CRect(left-22,top-22,left+w+22,top+h+22),CRGBA(30,29,28,255));
+-    CSprite2d::DrawRect(CRect(left-7,top-7,left+w+7,top+h+7),CRGBA(5,5,5,255));
+     CSprite2d sprite;sprite.m_pTexture=texture;
+     sprite.Draw(CRect(left,top,left+w,top+h),CRGBA(255,255,255,255));
+     sprite.m_pTexture=nullptr;
++}
++void DrawLate(){
++    DrawFullscreen();
++    if(!focused||!showVolume||FrontEndMenuManager.m_bMenuActive)return;
++    if(uint32_t(CTimer::GetTimeInMilliseconds()-volumeChangedAt)>1500){showVolume=false;return;}
++    const float unit=SCREEN_HEIGHT*.029f, x=SCREEN_WIDTH*.5f-5.f*unit,y=SCREEN_HEIGHT*.88f;
++    CSprite2d::DrawRect(CRect(x-.25f*unit,y-.25f*unit,x+10.15f*unit,y+.9f*unit),CRGBA(0,0,0,192));
++    for(unsigned i=0;i<10;++i){
++        const float left=x+i*unit;
++        CSprite2d::DrawRect(CRect(left,y,left+.9f*unit,y+.65f*unit),
++            i<volumeSteps?CRGBA(130,250,170,255):CRGBA(73,75,78,255));
++    }
+ }
+ void DrawScreenGlow(){
+     if(!powered||!screenMaterial||FrontEndMenuManager.m_bMenuActive)return;
+@@ -696,7 +722,7 @@
+ }
+ bool Init(const LeafHost *h){
+     if(!h||h->abiVersion!=LEAF_ABI_VERSION)return false;
+-    host=h;rng.seed(GetTickCount()^GetCurrentProcessId());
++    host=h;
+     if(FAILED(MFStartup(MF_VERSION,MFSTARTUP_LITE))){Log("Media Foundation unavailable");return false;}
+     FindVideos();return true;
+ }
