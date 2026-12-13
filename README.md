@@ -375,3 +375,12 @@ the wagon cruise to the mounted horse team's pace. Native scripted
 driving covered the stagecoach and open carriage; the standalone
 geometry tests also exercised a narrow post across both bodies.
 This patch does not change the mounted-horse sprint or rider inventory.
+
+
+### Mounted horse reins and team turning
+
+Apply horse-reins.patch after horse-pace.patch. The reins are pinned
+to the rider's hands and the bridle and use local clearance around
+the neck. Only the mount and mounted ride draw them. Carriage-team
+horses select directional turning clips without changing the wagon
+controls, horse sprint, or player inventory.

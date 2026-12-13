@@ -1,0 +1,117 @@
+--- a/leaf-modules/horses/Horses.cpp
++++ b/leaf-modules/horses/Horses.cpp
+@@ -74,6 +74,60 @@
+ #include "../AnimalBlood.h"
+ namespace {
+ using namespace GunHorse;
++
++// Two pinned visual ropes. Reset on hand-off, teleport or an interrupted view.
++// Dynamics never apply forces to horse, rider or their collision objects.
++struct RiderRein {
++    Vec x[13]{},prior[13]{};uint32 last=0;
++    bool Advance(LeadMesh &mesh,Vec bit,Vec palm,Vec neck,Vec poll,Vec right,float side,uint32 now){
++        if(!Finite(bit)||!Finite(palm)||!Finite(neck)||!Finite(poll))return false;
++        auto length=[](Vec v){return std::sqrt(Dot(v,v));};
++        const float span=length(bit-palm);if(span<.06f||span>3.5f){last=0;return false;}
++        const uint32 elapsed=now-last;
++        if(!last||elapsed>120||length(bit-x[0])>.8f||length(palm-x[12])>.8f)
++            for(int i=0;i<=12;++i)x[i]=prior[i]=bit+(palm-bit)*(i/12.f);
++        const float dt=std::min(float(elapsed),50.f)*.001f;last=now;
++        const float segment=(span+.065f)/12.f;
++        const Vec axis=poll-neck;const float denom=std::max(.001f,Dot(axis,axis));
++        for(int i=1;i<12;++i){
++            const Vec pos=x[i];
++            if(dt>0)x[i]=pos+(pos-prior[i])*std::exp(-7.f*dt)+Vec{0,0,-9.81f*dt*dt};
++            prior[i]=pos;
++        }
++        for(int pass=0;pass<10;++pass){
++            x[0]=bit;x[12]=palm;
++            for(int i=0;i<12;++i){
++                Vec delta=x[i+1]-x[i];float d=length(delta);if(d<.0001f)continue;
++                delta=delta*((d-segment)/d);
++                if(i)x[i]=x[i]+delta*(i==11?1.f:.5f);
++                if(i<11)x[i+1]=x[i+1]-delta*(i==0?1.f:.5f);
++            }
++            for(int i=1;i<12;++i){
++                Vec center=neck+axis*std::clamp(Dot(x[i]-neck,axis)/denom,0.f,1.f);
++                Vec offset=x[i]-center;float along=Dot(offset,right)*side;
++                float gap=.205f*.205f-std::max(0.f,Dot(offset,offset)-along*along);
++                if(gap>0&&along<std::sqrt(gap))x[i]=x[i]+right*((std::sqrt(gap)-along)*side);
++            }
++        }
++        // Continuous tube; one ring per node, no unjoined pieces at bends.
++        if(mesh.vertices.size()+78>16000)return false;
++        size_t base=mesh.vertices.size();Vec normal=right;
++        for(int i=0;i<=12;i++){
++            const Vec tangent=Normal(x[std::min(12,i+1)]-x[std::max(i-1,0)]);
++            Vec across=Cross(tangent,normal);
++            if(Dot(across,across)<.0001f)across=Cross(tangent,std::fabs(tangent.z)>.9f?Vec{0,1,0}:Vec{0,0,1});
++            across=Normal(across);normal=Normal(Cross(across,tangent));
++            for(int j=0;j<6;j++){
++                const float angle=j*1.04719755f;Vec n=normal*std::cos(angle)+across*std::sin(angle);
++                mesh.vertices.push_back({x[i]+n*.007f,n});
++                if(i){uint16_t a=uint16_t(base+(i-1)*6+j),b=uint16_t(base+(i-1)*6+(j+1)%6);
++                    for(auto idx:{a,b,uint16_t(a+6),b,uint16_t(b+6),uint16_t(a+6)})mesh.indices.push_back(idx);}
++            }
++        }
++        return true;
++    }
++};
++
+ const LeafHost *host=nullptr;bool ready=false;
+ MotionBank bank;RiderBank riders;MovementProfile profile;
+ const char *variants[]={"horse_00","horse_01","horse_02","horse_03","reed","wagon_01","wagon_02","cutscene_01","cutscene_reed"};
+@@ -171,6 +225,7 @@
+     int modelId=-1,area=AREA_MAIN_MAP;uint32 seed=0;bool registered=false,inWorld=false,avoidObstacle=false;
+     CObject *proxy=nullptr;CBaseModelInfo *collision=nullptr;RenderModel render;
+     TackLayers tackLayers;TackState tackState=TackState::Naked;bool harnessed=false;
++    RiderRein rein[2];
+     std::vector<Pose> currentPose;LeafPhysics::Skeletal physical;
+     bool SetPose(const std::vector<Pose> &pose){
+         if(!render.SetPose(pose))return false;currentPose=pose;return true;
+@@ -331,6 +386,7 @@
+     pendingMount=nullptr;mountRequestTime=0;approach.Clear();
+ }
+ void Release(bool place=false){
++    if(mount&&Contains(mount))mount->rein[0].last=mount->rein[1].last=0;
+     ReleaseCamera();
+     CancelApproach();
+     if(player){
+@@ -1016,6 +1072,12 @@
+         const auto forward=Rotate(poses[i].rotation,{0,1,0});states[i].heading=std::atan2(-forward.x,forward.y);
+         states[i].speed=speeds[i];states[i].phase=MovePhase::Ground;
+         const char *gait=Gait(states[i],{});animations[i]=a->animation;
++        const float turn=std::remainder(states[i].heading-a->movement.heading,6.28318530718f);
++        std::string turnClip;
++        if(seconds>0&&std::fabs(turn)>.075f*seconds&&std::fabs(speeds[i])>.15f&&
++           (!strcmp(gait,"walk")||!strcmp(gait,"trot")||!strcmp(gait,"canter")||!strcmp(gait,"gallop"))){
++            turnClip=std::string(gait)+(turn>0?"_left":"_right");gait=turnClip.c_str();
++        }
+         if(!animations[i].Play(std::string("horse_")+gait,true)||!animations[i].Advance(seconds,AnimationRate(gait,speeds[i])))return false;
+         skeletons[i]=animations[i].CurrentPose();Environment env;env.ignore=a->proxy;HoofContactResult hoof;
+         // Hoof correction is visual. If it cannot solve this frame, the
+@@ -1061,14 +1123,18 @@
+     auto ped=FindPlayerPed();for(auto &a:actors)if(a->proxy&&ped&&ped->m_area==a->area&&a->proxy->GetIsOnScreen()){
+         a->render.Draw(a->health.Dead()?std::clamp((45.f-a->corpseAge)/5.f,0.f,1.f):1.f);
+         if(a->health.Dead()||a->teamHandle||a->tackState==TackState::Naked)continue;
++        if(mount!=a.get()||(riding!=Riding::Mounting&&riding!=Riding::Mounted)||
++           !ValidPlayer()||a->currentPose.size()<=8||riderPose.size()!=riderRig.size())continue;
+         const auto world=a->WorldPose();LeadMesh reins;
++        auto point=[&](Vec v){return world.position+Rotate(world.rotation,v);};
+         for(int side=0;side<2;++side){
+-            const Vec from=world.position+Rotate(world.rotation,a->headPosition+Vec{side?.12f:-.12f,.04f,-.12f});
+-            Vec end=world.position+Rotate(world.rotation,Vec{side?.14f:-.14f,0,1.2f});
+-            if(mount==a.get()&&!riderPose.empty()){int hand=RiderIndex(riderRig,side?24:34);
+-                if(hand>=0)end=world.position+Rotate(world.rotation,riderPose[size_t(hand)].position);}
+-            AddLead(reins,from,end,.007f);
+-        }
++            const int hand=RiderIndex(riderRig,side?24:34);if(hand<0)continue;
++            const float sign=side?1.f:-1.f;
++            a->rein[side].Advance(reins,point(a->headPosition+Vec{sign*.15f,.04f,-.12f}),
++                point(riderPose[size_t(hand)].position),point(a->currentPose[7].position),point(a->headPosition),
++                Rotate(world.rotation,{1,0,0}),sign,CTimer::GetTimeInMilliseconds());
++        }
++        if(reins.vertices.empty())continue;
+         DrawHarness(reins);
+     }return false;
+ }
