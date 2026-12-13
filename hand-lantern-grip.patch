@@ -1,0 +1,38 @@
+--- a/leaf-modules/delorean/HandLamp.h
++++ b/leaf-modules/delorean/HandLamp.h
+@@ -100,13 +100,24 @@
+     const CMatrix before(&hand);
+     orient(u,b-a,elbow-a);orient(l,c-b,wrist-elbow);orient(hand,c-b,wrist-elbow);
+     l.pos={elbow.x,elbow.y,elbow.z};hand.pos={wrist.x,wrist.y,wrist.z};
+-    RwMatrixUpdate(&l);RwMatrixUpdate(&hand);
++    // Pronate about the solved forearm, keeping both joints in place.
++    // Spread some of the twist up the sleeve to avoid a sharp wrist crease.
++    auto axis=CVector(hand.pos)-CVector(l.pos);axis.Normalise();
++    auto roll=[&](RwMatrix &m,float angle){
++        const float co=cosf(angle),si=sinf(angle);
++        for(auto v:{&m.right,&m.up,&m.at}){
++            const CVector src(*v);
++            *v=src*co+CrossProduct(axis,src)*si+axis*(DotProduct(axis,src)*(1.f-co));
++        }
++        RwMatrixUpdate(&m);
++    };
++    roll(l,-.49f);roll(hand,-1.01f);
+     const auto delta=CMatrix(&hand)*Invert(before);
+     for(int i=ids[2]+1;i<h->numNodes;i++)if(h->nodeInfo[i].id==25||h->nodeInfo[i].id==26){
+         CMatrix adjusted=delta*CMatrix(&h->matrices[i]);adjusted.CopyToRwMatrix(&h->matrices[i]);
+     }
+     auto fore=CVector(hand.pos)-CVector(l.pos);fore.Normalise();
+-    center=CVector(hand.pos)+fore*.072f-Up()*.22f;
++    center=CVector(hand.pos)+fore*.069f+p->GetRight()*.006f+p->GetForward()*(.047f*lift-.030f)-CVector(0,0,.046f-.014f*lift)-Up()*.215f;
+     return true;
+ }
+ static void Draw(CVector forward){
+@@ -118,7 +129,7 @@
+ static bool Hand(void *ped){
+     auto p=FindPlayerPed();
+     if(!held||p!=ped||!grip.ShouldDraw(p)||Blocked())return false;
+-    Draw(p->GetForward());return true;
++    Draw(p->GetRight());return true;
+ }
+ static void World(){if(flying)Draw(velocity);}
+ static void Light(){

@@ -1,0 +1,1021 @@
+--- a/leaf-modules/delorean/Delorean.cpp
++++ b/leaf-modules/delorean/Delorean.cpp
+@@ -1372,7 +1372,7 @@
+         else if(CTrain::AlignVehicleToTrack(car,-1.0f)) LeafMods::SetRailWheelVehicle(car);
+         else Help("Railroad DeLorean spawned; no loaded rail is nearby.");
+     }
+-    Help(RailWagon::Holding(car) ? "Tap Tab to roll off the wagon. Hold Tab beside the empty wagon to remove it." :
++    Help(RailWagon::Holding(car) ? "Tap Tab for the brake. Hold Tab at the lantern to take it or put it back." :
+          variant==3 && hookMode==2 ? "Railroad DeLorean: tap Tab on a rail to couple; use throttle/brake to drive." :
+         "DeLorean: R remote; C hover; M travel mode. Hold Tab inside for front trunk latch.");
+     char info[160]; snprintf(info,sizeof(info),"DeLorean spawned: pool=%d frames=%u",vehicleRef,(unsigned)frames.size()); Log(info);
+@@ -3082,6 +3082,7 @@
+ }
+ }
+ 
++static bool LampHandsBusy(){return Lightning::active||Lightning::owned||Lightning::Busy();}
+ #include "HandLamp.h"
+ 
+ // Steering plus Tab chooses an existing neighboring lane while stopped.
+@@ -3173,7 +3174,6 @@
+     BoardCargo::Tick();
+     UpdatePlutoniumCase(Car(),FindPlayerPed());
+     Lightning::Tick();
+-    HandLamp::Tick();
+     presentDate=CClock::UsesRealCalendar() ? travelCalendar.UpdateNaturalDays(presentDate,CClock::GetNaturalCalendarDay()) : travelCalendar.Update(presentDate,CClock::GetHours());
+     UpdateHookDrops(CTimer::GetTimeStepInSeconds());
+     UpdateRemoteTransits();
+@@ -3181,7 +3181,8 @@
+     UpdateImplosion();
+     DWORD pid=0; GetWindowThreadProcessId(GetForegroundWindow(),&pid);
+     const bool focused=pid==GetCurrentProcessId();
+-    const bool wagonTab=RailWagon::Update(focused,(GetAsyncKeyState(VK_TAB)&0x8000)!=0,!RemoteActive()&&!cinematicTravel.active&&!LeafMods::SpawnMenuOpen(),FindPlayerPed());
++    const bool wagonTab=RailWagon::Update(focused,(GetAsyncKeyState(VK_TAB)&0x8000)!=0,!RemoteActive()&&!cinematicTravel.active&&!LeafMods::SpawnMenuOpen()&&!CReplay::IsPlayingBack()&&!CCutsceneMgr::IsRunning(),FindPlayerPed());
++    HandLamp::Tick();
+ #ifdef RW_D3D11
+     PollStainlessSteelShader();
+     const bool stainlessReload=focused && (GetAsyncKeyState(VK_CONTROL)&0x8000) &&
+@@ -4268,7 +4269,7 @@
+  if(choice==117||choice==118){
+   CTrain::InitTrains();
+   bool ok=RailWagon::Spawn(nullptr,root+"/assets/rail-wagon",true,true,choice==118);
+-  Help(ok?"Hold Tab beside the rail feet to clear the stagecoach.":"Stand near a clear straight track with room for the stagecoach.");
++  Help(ok?"Tap Tab for the brake. Hold by the lantern to take or place it, or at the rail feet to clear.":"Stand near a clear straight track with room for the stagecoach.");
+   return ok;
+  }
+  if(choice==119)return HandLamp::Give();
+@@ -4291,7 +4292,7 @@
+  hookDeployed=false;hookMotion=0;lowPower=variant==1 && !fuel;ApplyHoverModel();Variation();
+  if(!freshSpawn && variant==3 && hookMode==2) {
+      CTrain::InitTrains();
+-     if(RailWagon::Holding(car) || RailWagon::Spawn(car,root+"/assets/rail-wagon")) Help("Tap Tab to release; hold Tab beside the empty wagon to clear it.");
++     if(RailWagon::Holding(car) || RailWagon::Spawn(car,root+"/assets/rail-wagon")) Help("Tap Tab for the brake. Hold Tab at the lantern to take it or put it back.");
+         else if(CTrain::AlignVehicleToTrack(car,-1.0f)) LeafMods::SetRailWheelVehicle(car);
+      else Help("Railroad DeLorean spawned; no loaded rail is nearby.");
+  }
+--- a/leaf-modules/delorean/HandLamp.h
++++ b/leaf-modules/delorean/HandLamp.h
+@@ -1,8 +1,8 @@
+ #pragma once
+-// Private, single-use prop. Render the user's existing Night Wagon lamp and
+-// never mutate any wagon material or any inventory entry.
++// Use the same separated globe, frame and handle on the wagon and in hand.
+ namespace HandLamp {
+ static GunHorse::RenderModel model;
++static NightGlass::Surface surface;
+ static HoverStemMelee::State grip;
+ static bool held=false,down=false,aim=false,flying=false;
+ static int area=-1,level=-1,owner=-1;
+@@ -11,50 +11,30 @@
+ static bool Load(){
+     if(model.Clump())return true;
+     const auto folder=root+"/assets/rail-wagon";
+-    std::ifstream f(folder+"/wagon.mesh",std::ios::binary|std::ios::ate);
+-    if(!f)return false;
+-    const auto n=f.tellg();
+-    if(n<128||n>16777216)return false;
+-    std::vector<uint8_t> bytes(size_t(n),0);
+-    RailWagon::Skin source;
+-    f.seekg(0);if(!f.read(reinterpret_cast<char*>(bytes.data()),n)||!source.Load(bytes))return false;
+-    GunHorse::Skin lamp;
+-    lamp.bones=source.bones;
+-    // build_model.py's shelf lamp, separated at triangle boundaries. Rotate
+-    // the leaning wire bail upright about its rivets for a hanging grip.
+-    for(auto &part:source.parts){
+-        if(part.texture!="wagon_00"&&part.texture!="wagon_06"&&part.texture!="wagon_08")continue;
+-        GunHorse::Part out;out.texture=part.texture;out.flags=part.flags;out.alphaCutoff=part.alphaCutoff;
+-        std::vector<int> ids(part.vertices.size(),-1);
+-        for(size_t j=0;j<ids.size();++j){
+-            auto v=part.vertices[j];auto &a=v.position;
+-            if(a.x<.74f||a.x>.91f||a.y<2.69f||a.y>2.89f||a.z<1.1899f||a.z>1.53f)continue;
+-            a.x-=.831f;a.y-=2.793f;a.z-=1.325f;
++    if(!RailWagon::LoadSkin(folder))return false;
++    auto lamp=RailWagon::skin.lamp;
++    // Rotate the wire bail about its rivets for the hanging grip.
++    for(auto &part:lamp.parts){
++        for(auto &v:part.vertices){
++            auto &a=v.position;
+             if(part.texture=="wagon_06"&&a.z>.068f&&
+                fabsf(.824f*a.x+.567f*(a.z-.072f))<.0035f&&
+                (a.x<-.003f||fabsf(a.y)>.079f)){
+                 auto turn=[](auto &b){float x=b.x;b.x=.824f*x+.567f*b.z;b.z=.824f*b.z-.567f*x;};
+                 a.z-=.072f;turn(a);a.z+=.072f;turn(v.normal);
+             }
+-            ids[j]=int(out.vertices.size());out.vertices.push_back(v);
+         }
+-        for(size_t i=0;i<part.indices.size();i+=3){
+-            const auto q=&part.indices[i];
+-            if(ids[q[0]]>=0&&ids[q[1]]>=0&&ids[q[2]]>=0)
+-                for(int k=0;k<3;k++)out.indices.push_back(ids[q[k]]);
+-        }
+-        if(!out.indices.empty())lamp.parts.push_back(std::move(out));
+     }
+     return lamp.parts.size()==3&&model.Create(lamp,folder);
+ }
+ static void Clear(bool restore=false){
+     grip.Unequip(restore);held=flying=aim=false;wind=lift=age=0;owner=-1;model.Clear();
+ }
+-static bool Blocked(){return Lightning::active||Lightning::owned||Lightning::Busy();}
++static bool Blocked(){return LampHandsBusy();}
+ static bool Give(){
+     auto p=FindPlayerPed();
+-    if(!enabled||flying||Blocked()||!CaseQuietPed(p)||!Load()||!grip.Equip(p))return false;
+-    held=down=true;aim=false;wind=lift=0;area=CGame::currArea;level=CGame::currLevel;
++    if(!enabled||held||flying||Blocked()||!CaseQuietPed(p)||!Load()||!grip.Equip(p))return false;
++    surface={};held=down=true;aim=false;wind=lift=0;area=CGame::currArea;level=CGame::currLevel;
+     owner=CPools::GetPedRef(p);center=p->GetPosition();tilt=angular=CVector(0,0,0);
+     lastVelocity=p->GetMoveSpeed();Help("Lantern: aim to raise, fire to throw. Cycle weapons to put away.");
+     return true;
+@@ -133,7 +113,7 @@
+     const auto z=Up();auto x=CrossProduct(forward,z);x.Normalise();
+     auto y=CrossProduct(z,x);rw::Matrix m;
+     m.right={x.x,x.y,x.z};m.up={y.x,y.y,y.z};m.at={z.x,z.y,z.z};
+-    m.pos={center.x,center.y,center.z};m.update();model.SetTransform(m);model.Draw(1.f,NightGlass::Hand);
++    m.pos={center.x,center.y,center.z};m.update();model.SetTransform(m);model.Draw(1.f,NightGlass::Draw,&surface);
+ }
+ static bool Hand(void *ped){
+     auto p=FindPlayerPed();
+@@ -142,7 +122,7 @@
+ }
+ static void World(){if(flying)Draw(velocity);}
+ static void Light(){
+-    const float f=.95f+.038f*sinf(19.f*age)+.023f*sinf(37.f*age);
++    const float f=surface.flame.light;
+     CPointLights::AddLight(CPointLights::LIGHT_POINT,center,CVector(0,0,0),4.35f,1.1f*f,.55f*f,.13f*f,CPointLights::FOG_NONE,false);
+     CCoronas::RegisterCorona((uint32)(uintptr)&model,255,180,68,uint8(28*f),center,.103f,32.f,gpCoronaTexture[0],CCoronas::TYPE_NORMAL,
+            CCoronas::REFLECTION_OFF,CCoronas::LOSCHECK_ON,CCoronas::STREAK_OFF,0.f,true,.075f);
+@@ -180,6 +160,26 @@
+         if(age>6.f){Clear();return;}
+         center=next;
+     }
++    const auto up=Up();
++    surface.flame.Step({center.x,center.y,center.z},{up.x,up.y,up.z},dt);
+     Light();
+ }
+ } // namespace HandLamp
++
++bool TransferLantern(bool take){
++    auto *ped=FindPlayerPed();
++    if(!CaseQuietPed(ped)||HandLamp::flying||HandLamp::wind>0||HandLamp::Blocked())return false;
++    if(take){
++        if(HandLamp::held){Help("The shelf already has a lantern.");return false;}
++        if(!HandLamp::Give())return false;
++        Help("Lantern taken. Hold Tab by an empty shelf to put it back.");
++    }else{
++        if(!HandLamp::held||!HandLamp::grip.ShouldDraw(ped)){
++            Help("The shelf is empty. Bring a lantern here to place it.");
++            return false;
++        }
++        HandLamp::Clear(true);
++        Help("Lantern placed on the wagon.");
++    }
++    return true;
++}
+--- a/leaf-modules/delorean/NightGlass.h
++++ b/leaf-modules/delorean/NightGlass.h
+@@ -1,95 +1,86 @@
+ #pragma once
+-// RWS1 material 08 is the glass alone. Draw a little light source inside,
+-// then the actual blown globe over it. Neither pass writes depth.
++#include "WagonLantern.h"
++
++#ifdef RW_D3D11
++// Implemented by the vehicle pipeline after the reflection probe is defined.
++namespace { static bool DrawLanternGlass(rw::Atomic*,float,bool,float); }
++#endif
++
+ namespace NightGlass {
++struct Surface {
++    WagonLantern::Flame flame;
++    bool lit=true;
++};
+ #ifdef RW_D3D11
+ static LeafD11::Effect *fx=nullptr;
+ static bool attempted=false;
+-static const char *source=R"GLSL(
+-cbuffer Matrices:register(b0){float4x4 combined;float4x4 model;};
+-cbuffer Lantern:register(b3){float4 eyeTime;float4 upOpacity;float4 centerLit;};
+-struct In{float3 p:POSITION;float3 n:NORMAL;float4 c:COLOR;float2 uv:TEXCOORD0;};
+-struct Out{float4 p:SV_Position;float3 q:TEXCOORD0;float3 n:TEXCOORD1;float2 uv:TEXCOORD2;};
+-Out VS(In v){Out o;o.p=mul(combined,float4(v.p,1));o.q=v.p;o.n=v.n;o.uv=v.uv;return o;}
+-float4 PS(Out i):SV_Target{
+- float t=eyeTime.w, flicker=.965+.035*sin(19*t)+.025*sin(31*t);
+- if(i.uv.y>=0){
+-    float h=i.uv.y;
+-    float x=i.uv.x-.19*h*h*sin(9*t+3*h)-.045*h*sin(16*t+8*h);
+-    float v=h/flicker;
+-    float width=.39*pow(saturate(1-v),.9)*smoothstep(-.05,.19,v);
+-    float aa=min(.25,max(.024,fwidth(x)*.65));
+-    float fire=(1-smoothstep(width-aa,width+aa,abs(x)))*(1-smoothstep(.72,.96,v));
+-    float white=exp(-34*x*x-14*(v-.25)*(v-.25));
+-    float3 rgb=lerp(float3(1,.35,.04),float3(1,.98,.76),white);
+-    float halo=exp(-4*x*x-6*(h-.33)*(h-.33));
+-    float a=saturate(fire+.42*halo)*smoothstep(0,.09,h)*(1-smoothstep(.86,1,h));
+-    return float4(rgb,a*upOpacity.w);
+- }
+- float3 v=normalize(eyeTime.xyz-i.q),n=normalize(i.n);
+- float edge=1-abs(dot(v,n));
+- float rim=pow(saturate(edge),3);
+- float3 r=reflect(-v,n);
+- float height=dot(i.q-centerLit.xyz,upOpacity.xyz);
+- float soot=smoothstep(.021,.073,height)+.45*(1-smoothstep(-.06,-.036,height));
+- float sheen=pow(saturate(dot(r,normalize(float3(.3,-.7,.62)))),55)
+-            +.65*pow(saturate(dot(r,normalize(float3(-.9,.45,.2)))),85);
+- float3 reflection=float3(.55,.69,.78)*(rim*.36+sheen);
+- float warm=exp(-520*(height+.023)*(height+.023))*centerLit.w*flicker;
+- float3 shade=float3(.04,.055,.06)+reflection+float3(.43,.16,.038)*warm;
+- float opacity=lerp(.40,.073,centerLit.w)+.39*rim+.17*soot+.44*sheen+.068*warm;
+- return float4(shade,upOpacity.w*saturate(opacity));
++static const char *source=R"HLSL(
++cbuffer Matrices:register(b0){float4x4 combined;};
++cbuffer Wick:register(b3){float t;float brightness;float opacity;float unused;};
++struct Input{float3 p:POSITION;float3 n:NORMAL;float4 c:COLOR;float2 uv:TEXCOORD0;};
++struct Output{float4 p:SV_Position;float2 uv:TEXCOORD0;};
++Output VS(Input v){Output o;o.p=mul(combined,float4(v.p,1));o.uv=v.uv;return o;}
++float4 PS(Output i):SV_Target{
++ float h=i.uv.y;
++ float x=i.uv.x-h*h*(.133*sin(10.9*t-4*h+.60*sin(6.1*t))+.066*sin(21.2*t-8*h));
++ float v=h/(.61+.39*brightness);
++ float width=(.365+.032*sin(16.2*t-5*h))*pow(saturate(1-v),.88)*smoothstep(-.08,.19,v);
++ float aa=clamp(fwidth(x)*.58,.016,.23);
++ float fire=(1-smoothstep(width-aa,width+aa,abs(x)))*(1-smoothstep(.73,.98,v));
++ float white=exp(-31*x*x-10*(v-.31)*(v-.31));
++ float3 rgb=lerp(float3(1,.34,.025),float3(1,.99,.79),white);
++ rgb=lerp(float3(.32,.49,.93),rgb,smoothstep(.01,.114,v));
++ float halo=exp(-6*x*x-7*(h-.36)*(h-.36));
++ float a=saturate(fire+.38*halo*brightness)*smoothstep(0,.07,h)*(1-smoothstep(.88,1,h));
++ return float4(rgb,a*opacity);
+ }
+-)GLSL";
++)HLSL";
+ static void Close(){if(fx)fx->destroy();fx=nullptr;attempted=false;}
+-static bool Draw(const GunHorse::Part &part,const rw::Matrix &world,float opacity,bool lit,bool wagon){
+-    if(!rw::engine||!rw::engine->currentCamera||part.indices.size()>65529)return false;
++static void Wick(const rw::Matrix &world,const WagonLantern::Flame &flame,float opacity){
+     if(!attempted){
+-        attempted=true;auto e=new LeafD11::Effect;
+-        if(e->open(source,"Night Wagon lantern glass",48))fx=e;
+-        else {OutputDebugStringA(e->lastError().c_str());delete e;}
++        attempted=true;
++        auto e=new LeafD11::Effect;
++        if(e->open(source,"Night Wagon flame",16))fx=e;
++        else{OutputDebugStringA(e->lastError().c_str());delete e;}
+     }
+-    if(!fx)return false;
+-    rw::V3d pivot=wagon?rw::makeV3d(.831f,2.793f,1.325f):rw::makeV3d(0,0,0),pos;
+-    rw::V3d::transformPoints(&pos,&pivot,1,&world);
+-    const auto eye=rw::engine->currentCamera->getFrame()->getLTM()->pos;
+-    const CVector cp(pos),up(world.at);
+-    CVector side=CrossProduct(up,CVector(eye)-cp);
++    if(!fx)return;
++    const CVector center(world.pos),up(world.at);
++    const CVector eye(rw::engine->currentCamera->getFrame()->getLTM()->pos);
++    CVector side=CrossProduct(up,eye-center);
+     if(side.MagnitudeSqr()<.000001f)side=CVector(world.right);
+     side.Normalise();
+-    const float params[]={eye.x,eye.y,eye.z,float(CTimer::GetTimeInMilliseconds()%120000)*.001f,
+-            up.x,up.y,up.z,opacity,pos.x,pos.y,pos.z,lit?1.f:0.f};
+-    std::vector<rw::d3d::Im3DVertex> vertices;vertices.reserve(part.indices.size()+6);
+-    if(lit){
+-        const float corners[6][2]={{-1,0},{1,0},{1,1},{-1,0},{1,1},{-1,1}};
+-        for(auto &corner:corners){
+-            rw::d3d::Im3DVertex v={};v.u=corner[0];v.v=corner[1];
+-            v.position=cp+side*(.039f*v.u)+up*(.106f*v.v-.056f);
+-            v.normal=world.up;vertices.push_back(v);
+-        }
++    const CVector bend(flame.bend.x,flame.bend.y,flame.bend.z);
++    const auto tip=bend-up*DotProduct(up,bend);
++    const float length=.106f-8.f*tip.MagnitudeSqr();
++    // A segmented flame anchored at the wick. Its tip moves in world space
++    // even when the camera turns or the render pass is repeated.
++    constexpr int strips=10;
++    rw::d3d::Im3DVertex vertices[strips*6]={};
++    const int corners[6][2]={{-1,0},{1,0},{1,1},{-1,0},{1,1},{-1,1}};
++    for(int j=0;j<strips;j++)for(int k=0;k<6;k++){
++        auto &v=vertices[6*j+k];v.u=float(corners[k][0]);v.v=float(j+corners[k][1])/strips;
++        v.position=center+side*(.039f*v.u)+up*(length*v.v-.056f)+tip*(v.v*v.v);
++        v.normal=world.up;
+     }
+-    for(auto idx:part.indices){
+-        auto &s=part.vertices[idx];
+-        rw::V3d p={s.position.x,s.position.y,s.position.z},n={s.normal.x,s.normal.y,s.normal.z};
+-        rw::d3d::Im3DVertex v={};
+-        rw::V3d::transformPoints(&v.position,&p,1,&world);
+-        rw::V3d::transformVectors(&v.normal,&n,1,&world);
+-        v.v=-1;vertices.push_back(v);
++    const float params[]={flame.time,flame.light,opacity,0};
++    fx->draw(vertices,strips*6,params);
++}
++#endif
++static bool Draw(size_t,const GunHorse::Part &part,rw::Atomic *atom,const rw::Matrix &world,float opacity,void *context){
++    if(part.texture!="wagon_08")return false;
++    const auto &s=*static_cast<const Surface*>(context);
++#ifdef RW_D3D11
++    if(rw::engine&&rw::engine->currentCamera&&!CustomPipes::bRenderingEnvMap){
++        // RenderModel owns save/restore of the material, blend, depth and cull states.
++        rw::SetRenderState(rw::ZWRITEENABLE,0);rw::SetRenderState(rw::VERTEXALPHA,1);
++        rw::SetRenderState(rw::CULLMODE,rw::CULLNONE);rw::SetRenderState(rw::ALPHATESTFUNC,rw::ALPHAALWAYS);
++        if(s.lit)Wick(world,s.flame,opacity);
++        rw::SetRenderState(rw::CULLMODE,rw::CULLBACK);
++        if(DrawLanternGlass(atom,opacity,s.lit,s.flame.light))return true;
+     }
+-    const int states[]={rw::VERTEXALPHA,rw::ZWRITEENABLE,rw::CULLMODE,rw::ALPHATESTFUNC,rw::SRCBLEND,rw::DESTBLEND};
+-    uint32_t old[6];for(int i=0;i<6;++i)old[i]=rw::GetRenderState(states[i]);
+-    rw::SetRenderState(rw::VERTEXALPHA,1);rw::SetRenderState(rw::ZWRITEENABLE,0);
+-    rw::SetRenderState(rw::CULLMODE,rw::CULLNONE);rw::SetRenderState(rw::ALPHATESTFUNC,rw::ALPHAALWAYS);
+-    rw::SetRenderState(rw::SRCBLEND,rw::BLENDSRCALPHA);rw::SetRenderState(rw::DESTBLEND,rw::BLENDINVSRCALPHA);
+-    const bool ok=fx->draw(vertices.data(),unsigned(vertices.size()),params);
+-    for(int i=0;i<6;++i)rw::SetRenderState(states[i],old[i]);
+-    return ok;
++#endif
++    auto *mat=atom->geometry->matList.materials[0];
++    if(!s.lit){mat->color.red=27;mat->color.green=34;mat->color.blue=47;}
++    return false;
+ }
+-#else
+-static void Close(){}
+-static bool Draw(const GunHorse::Part &,const rw::Matrix&,float,bool,bool){return false;}
+-#endif
+-static bool Hand(size_t,const GunHorse::Part &part,rw::Atomic*,const rw::Matrix &world,float opacity,void*){
+-    return part.texture=="wagon_08"&&Draw(part,world,opacity,true,false);
+-}
+-}
++} // namespace NightGlass
+--- a/leaf-modules/delorean/RailWagon.h
++++ b/leaf-modules/delorean/RailWagon.h
+@@ -5,10 +5,17 @@
+ #include <memory>
+ #include "../horses/HorseRender.h"
+ #include "NightGlass.h"
++#include "RailWagonProfile.h"
++namespace { bool TransferLantern(bool take); }
+ namespace RailWagon {
+-constexpr float deck=1.012f, tip=-4.80f, hinge=-.57f, nose=3.21f;
++constexpr float nose=3.21f;
+ struct Skin : GunHorse::Skin {
+- bool Load(const std::vector<uint8_t> &b){return LoadFormat(b,"RWS1",3);}
++ GunHorse::Skin lamp;
++ bool Load(const std::vector<uint8_t> &b){
++  if(!LoadFormat(b,"RWS1",3))return false;
++  if(WagonLantern::Split(*this,lamp))return true;
++  parts.clear();lamp={};return false;
++ }
+ };
+ static const GunHorse::HorseTeamApi *Team(){
+  auto get=(GunHorse::HorseTeamApiFunction)LeafMods::PackageExport("horses","LeafHorseTeamApi");
+@@ -26,27 +33,20 @@
+ 
+  int ref=-1,route=-1,area=0,level=0;
+  CVector origin,forward,right,up;
+- float applied=-1.f,ride=.55f,front=1.3526f,rear=-1.2964f,y=.15f,t=0.f,roll=0.f,alpha=1.f,holdSeconds=0.f;
+- bool gravity=true,pressed=false;
++ float applied=-1.f,ride=.55f,front=1.3526f,rear=-1.2964f,y=.15f,t=0.f,roll=0.f,alpha=1.f;
++ float brakeTravel=0.f;
++ bool gravity=true,brakeLocked=true,hasLamp=true;
++ WagonLantern::Gesture gesture;
++ NightGlass::Surface surface;
+  enum Phase {Latched, Lever, Rolling, Empty, Fading} phase=Latched;
+  GunHorse::RenderModel mesh;
+ };
+ static Skin skin;
++static GunHorse::RenderModel shelfLamp;
+ static std::vector<std::unique_ptr<Rig>> rigs;
+ // The train path is below the visible running surface in this build. The
+ // mesh is authored relative to the rail head. Heights here use that datum.
+-constexpr float railHead=.280f, radius=.274f, slope=deck/(hinge-tip);
+-static float height(float y){
+- return std::clamp((y-tip)*slope,0.f,deck);
+-}
+-static float treadHeight(float y){
+- // Envelope of a circular wheel passing over the toe and rounded crest.
+- if(y>=hinge)return deck;
+- const float norm=std::sqrt(1.f+slope*slope);
+- const float edge=hinge-y;
+- if(edge<radius*slope/norm)return deck+std::sqrt(radius*radius-edge*edge)-radius;
+- return std::max(0.f,(y-tip)*slope+radius*(norm-1.f));
+-}
++constexpr float railHead=.280f;
+ 
+ static float Smooth(float a){a=std::clamp(a,0.f,1.f);return a*a*(3.f-2.f*a);}
+ static CAutomobile *CarFor(const Rig &w){
+@@ -65,7 +65,7 @@
+ }
+ static void Clear(){
+  for(auto &w:rigs){w->Unhitch();if(Holds(*w))Release(*w,false);}
+- rigs.clear();skin=Skin{};
++ rigs.clear();skin=Skin{};shelfLamp.Clear();
+ }
+ static void PutCar(const Rig &w,CAutomobile &car){
+  // Measured rail-wheel dummy positions in the Part III donor, in metres.
+@@ -113,21 +113,36 @@
+  return api->create(2,breeds,w.pair.data(),w.area,w.team);
+ }
+ static bool Night(){return CClock::GetHours()>=19||CClock::GetHours()<6;}
+-static bool Globe(size_t,const GunHorse::Part &part,rw::Atomic *atom,const rw::Matrix&world,float opacity,void*){
+- if(part.texture!="wagon_08")return false;
+- if(NightGlass::Draw(part,world,opacity,Night(),true))return true;
+- auto mat=atom->geometry->matList.materials[0];
+- if(!Night()){mat->color.red=27;mat->color.green=34;mat->color.blue=47;}
+- return false; // RenderModel restores the original tint after drawing this part.
+-}
+-static void Light(const Rig &w){
+- if(!Night()||!FindPlayerPed()||FindPlayerPed()->m_area!=w.area)return;
+- CVector at=w.origin+w.up*(railHead+1.325f)+w.forward*2.793f+w.right*.831f;
++static CVector LampPosition(const Rig &w){
++ const auto p=WagonLantern::shelf;
++ return w.origin+w.up*(railHead+p.z)+w.forward*p.y+w.right*p.x;
++}
++static bool ByLamp(const Rig &w,const CVector &p){
++ const auto delta=p-LampPosition(w);
++ const float z=DotProduct(delta,w.up);
++ return std::abs(z)<1.45f&&(delta-w.up*z).MagnitudeSqr()<=1.35f*1.35f;
++}
++static void Light(Rig &w,float dt){
++ if(!w.hasLamp)return;
++ w.surface.lit=Night();
++ if(!w.surface.lit||!FindPlayerPed()||FindPlayerPed()->m_area!=w.area)return;
++ CVector at=LampPosition(w);
++ w.surface.flame.Step({at.x,at.y,at.z},{w.up.x,w.up.y,w.up.z},dt);
+  if((at-TheCamera.GetPosition()).MagnitudeSqr()>65.f*65.f)return;
+- float glow=w.alpha*(.94f+.04f*std::sin(w.t*7.3f)+.02f*std::sin(w.t*12.1f));
++ float glow=w.alpha*w.surface.flame.light;
+  CPointLights::AddLight(CPointLights::LIGHT_POINT,at,CVector(0,0,0),4.4f,glow,.51f*glow,.12f*glow,CPointLights::FOG_NONE,false);
+  CCoronas::RegisterCorona((uint32)(uintptr)&w,255,169,59,(uint8)(39*glow),at,.14f,52.f,gpCoronaTexture[0],CCoronas::TYPE_NORMAL,
+   CCoronas::REFLECTION_OFF,CCoronas::LOSCHECK_ON,CCoronas::STREAK_OFF,0.f,true,.12f);
++}
++static bool LoadSkin(const std::string &folder){
++ if(skin.parts.empty()){
++  std::ifstream f(folder+"/wagon.mesh",std::ios::binary|std::ios::ate);
++  if(!f)return false;
++  const auto n=f.tellg();if(n<=0||n>16*1024*1024)return false;
++  auto bytes=std::vector<uint8_t>(size_t(n));f.seekg(0);
++  if(!f.read(reinterpret_cast<char*>(bytes.data()),n)||!skin.Load(bytes))return false;
++ }
++ return true;
+ }
+ static bool Spawn(CAutomobile *car,const std::string &folder,bool nearPlayer=false,bool standalone=false,bool horses=false){
+  if((!car&&!standalone)||rigs.size()>=8||Holding(car))return false;
+@@ -169,14 +184,11 @@
+  }
+  for(const auto &other:rigs)if(other->level==w->level&&other->area==w->area&&
+    (other->origin-w->origin).MagnitudeSqr()<((horses||other->team[0])?148.f:69.f))return false;
+- if(skin.parts.empty()){
+-  std::ifstream f(folder+"/wagon.mesh",std::ios::binary|std::ios::ate);
+-  if(!f)return false;
+-  const auto n=f.tellg();if(n<=0||n>16*1024*1024)return false;
+-  auto bytes=std::vector<uint8_t>(size_t(n));f.seekg(0);
+-  if(!f.read(reinterpret_cast<char*>(bytes.data()),n)||!skin.Load(bytes))return false;
+- }
++ if(!LoadSkin(folder))return false;
++ if(!shelfLamp.Clump()&&!shelfLamp.Create(skin.lamp,folder))return false;
+  if(!w->mesh.Create(skin,folder))return false;
++ w->surface.lit=Night();
++ w->surface.flame.time=std::fmod(std::abs(pose.position.y),6.28f);
+  if(standalone){
+   if(horses&&!Hitch(*w))return false;
+   w->phase=Rig::Empty;rigs.push_back(std::move(w));return true;
+@@ -193,7 +205,7 @@
+  rigs.push_back(std::move(w));return true;
+ }
+ static bool Update(bool focused,bool tabDown,bool canInteract,CPlayerPed *ped){
+- static bool previousTab=false;
++ static bool previousTab=false,owned=false;
+  const bool edge=tabDown&&!previousTab;previousTab=tabDown;
+  Rig *target=nullptr;float nearest=6.25f;
+  const auto playerCar=FindPlayerVehicle();
+@@ -209,33 +221,43 @@
+    if(d<nearest){nearest=d;target=&w;}
+   }
+  }
+- bool consumed=false;
++ if(edge)owned=target!=nullptr;
++ const bool consumed=owned;
++ if(!tabDown)owned=false;
+  const float dt=std::clamp(CTimer::GetTimeStepInSeconds(),0.f,.08f);
+  for(auto it=rigs.begin();it!=rigs.end();){
+   auto &w=**it;
+   if(w.level!=CGame::currLevel){w.Unhitch();if(Holds(w))Release(w,false);it=rigs.erase(it);continue;}
+   auto car=CarFor(w);
+   if(Holds(w)&&(!car||car->GetStatus()==STATUS_WRECKED||car->m_area!=w.area)){
+-   Release(w,false);w.phase=Rig::Empty;w.pressed=false;
+-  }
+-  // Latch a gesture to one wagon and phase. A held key during rollout
+-  // cannot restart the lever or clear the wagon on the handoff frame.
++   Release(w,false);w.phase=Rig::Empty;w.gesture={};
++  }
+   if(&w==target){
+-   if(tabDown){
+-    consumed=true;
+-    if(edge&&(w.phase==Rig::Latched||w.phase==Rig::Empty)){w.pressed=true;w.holdSeconds=0.f;}
+-    if(w.pressed)w.holdSeconds+=dt;
+-    if(w.phase==Rig::Empty&&w.pressed&&w.holdSeconds>=.65f){
+-     w.phase=Rig::Fading;w.pressed=false;w.t=0.f;
++   const bool nearLamp=!playerCar&&ByLamp(w,ped->GetPosition());
++   // Keep the whole shelf end safe from accidental removal, even when
++   // the lamp has been taken away. The ramp feet remain the clear point.
++   const bool removable=!playerCar&&w.phase==Rig::Empty&&
++       DotProduct(ped->GetPosition()-w.origin,w.forward)<1.9f;
++   if(edge&&w.phase!=Rig::Rolling)w.gesture.Begin(nearLamp,removable);
++   switch(w.gesture.Step(tabDown,nearLamp,removable,dt)){
++   case WagonLantern::Action::Transfer:
++    if(TransferLantern(w.hasLamp))w.hasLamp=!w.hasLamp;
++    break;
++   case WagonLantern::Action::Brake:
++    if(w.phase==Rig::Latched||w.phase==Rig::Lever||w.phase==Rig::Empty){
++     w.brakeLocked=!w.brakeLocked;
++     if(w.phase!=Rig::Empty)w.phase=w.brakeLocked?Rig::Latched:Rig::Lever;
+     }
+-   }else if(w.pressed){
+-    consumed=true;
+-    if(w.phase==Rig::Latched&&w.holdSeconds<.65f){w.phase=Rig::Lever;w.t=0.f;}
+-    w.pressed=false;
++    break;
++   case WagonLantern::Action::Remove:
++    w.phase=Rig::Fading;w.t=0.f;
++    break;
++   default:break;
+    }
+-  }else w.pressed=false;
++  }else w.gesture={};
+   w.t+=dt;
+-  if(w.phase==Rig::Lever&&w.t>=.53f){w.phase=Rig::Rolling;w.roll=0.f;}
++  w.brakeTravel=std::clamp(w.brakeTravel+(w.brakeLocked?-dt:dt)/.53f,0.f,1.f);
++  if(w.phase==Rig::Lever&&w.brakeTravel>=1.f){w.phase=Rig::Rolling;w.roll=0.f;w.gesture={};}
+   if(w.phase==Rig::Rolling){
+    w.roll+=dt;
+    const float move=std::min(2.35f,.3f+w.roll*.95f)*dt;
+@@ -253,7 +275,7 @@
+    w.alpha=1.f-Smooth(w.t/.55f);
+    if(w.alpha<=.001f){w.Unhitch();it=rigs.erase(it);continue;}
+   }
+-  Light(w);
++  Light(w,dt);
+   if(w.team[0]){
+    auto api=Team();const float speeds[2]={};
+    if(!api||!api->entity(w.team[0])||!api->entity(w.team[1])||!api->update(2,w.team,w.pair.data(),speeds,dt))w.Unhitch();
+@@ -275,7 +297,7 @@
+   const CVector base=w.origin+w.up*railHead;
+   m.pos={base.x,base.y,base.z};m.update();
+   w.mesh.SetTransform(m);
+-  const float t=w.phase==Rig::Latched?0.f:w.phase==Rig::Lever?Smooth(w.t/.53f):1.f;
++  const float t=Smooth(w.brakeTravel);
+   if(w.applied!=t){
+    std::vector<GunHorse::Pose> bones;
+    for(const auto &j:skin.bones)bones.push_back(j.bind);
+@@ -285,7 +307,13 @@
+    }
+    if(w.mesh.SetPose(bones))w.applied=t;
+   }
+-  w.mesh.Draw(w.alpha,Globe);
++  w.mesh.Draw(w.alpha);
++  if(w.hasLamp){
++   const auto at=LampPosition(w);
++   m.pos={at.x,at.y,at.z};m.update();
++   shelfLamp.SetTransform(m);
++   shelfLamp.Draw(w.alpha,NightGlass::Draw,&w.surface);
++  }
+   if(w.team[0]&&w.alpha>.1f){
+    GunHorse::LeadMesh lines;
+    if(GunHorse::TeamTraces(lines,w.hitch,w.pair))GunHorse::DrawHarness(lines);
+--- a/leaf-modules/delorean/VehicleGlassD11.h
++++ b/leaf-modules/delorean/VehicleGlassD11.h
+@@ -8,7 +8,7 @@
+  float4 material:packoffset(c12);float4 surface:packoffset(c13);float4 unusedFog:packoffset(c14);float4 ambient:packoffset(c15);
+ };
+ cbuffer Parameters:register(b3){float4x4 view;float4 sunDirection;float4 sunColor;float4 settings;
+- float4 wiperPivots;float4 wipeSectors[8];float4 reentry;};
++ float4 wiperPivots;float4 wipeSectors[8];float4 reentry;float4 lamp;float4 skyTop;float4 skyBottom;};
+ cbuffer Alpha:register(b2){uint alphaEnabled,alphaFunction;float alphaReference,alphaPad;};
+ Texture2D tex0:register(t0);SamplerState samp0:register(s0);
+ Texture2D iceDetail:register(t1);SamplerState iceSampler:register(s1);
+@@ -63,11 +63,19 @@
+ }
+ Output VS(Input i){Output o;float4 wp=mul(world,i.pos);o.pos=mul(combined,i.pos);o.viewPos=mul(view,wp).xyz;o.normal=mul((float3x3)view,SafeNormal(mul(normalMatrix,i.normal)));o.uv=i.uv;o.localPos=i.pos.xyz;o.objectNormal=i.normal;return o;}
+ float4 PS(Output i):SV_TARGET{
++ bool globe=settings.x>2.5;
+  float4 atlas=tex0.Sample(samp0,i.uv);float3 eye=SafeNormal(-i.viewPos),n=SafeNormal(i.normal);if(dot(n,eye)<0)n=-n;
+  float nv=saturate(dot(n,eye));float fresnel=.035+.965*pow(1-nv,5);
+  float3 reflectedView=reflect(-eye,n);float3 reflectedWorld=SafeNormal(mul(transpose((float3x3)view),reflectedView));
+- float roughness=settings.x<.5?1.35:(settings.x<1.5?1.8:2.35);
++ float roughness=globe?1.15:(settings.x<.5?1.35:(settings.x<1.5?1.8:2.35));
+  float3 reflection=max(environment.SampleLevel(environmentSampler,reflectedWorld,roughness).rgb,float3(.075,.095,.11));
++ // A handheld lamp may be miles from any car. Use the current sky in
++ // place of a missing or distant probe, including a darker ground return.
++ if(globe&&lamp.z<.5){
++  reflection=lerp(skyBottom.rgb,skyTop.rgb,smoothstep(0,.92,reflectedWorld.z));
++  reflection*=lerp(.16,1,smoothstep(-.18,.06,reflectedWorld.z));
++  reflection=max(reflection,float3(.075,.095,.11));
++ }
+  // The DMC panes are charcoal smoked glass. Preserve the atlas grain and
+  // grazing-angle reflection without the pale blue tint of clear automotive glass.
+  float3 tint=settings.x<.5?float3(.43,.45,.47):(settings.x<1.5?float3(.29,.31,.33):float3(.25,.27,.29));
+@@ -75,15 +83,36 @@
+  // additional physical layer rather than a replacement for that artwork.
+  float authored=dot(atlas.rgb,float3(.2126,.7152,.0722));
+  float3 transmission=tint*lerp(.52,.82,authored);
++ if(globe)transmission=lerp(float3(.052,.061,.065),float3(.25,.26,.25),lamp.x);
+  float reflectionWeight=saturate(.10+fresnel*.68);
+  float3 color=lerp(transmission,reflection,reflectionWeight);
+  color+=float3(.12,.15,.16)*pow(1-nv,3)*.18;
+  float3 sunView=SafeNormal(mul((float3x3)view,sunDirection.xyz));
+  float sunGlint=pow(saturate(dot(reflect(-sunView,n),eye)),220)*sunDirection.w;
+  float sunSheen=pow(saturate(dot(reflectedView,sunView)),28)*sunDirection.w;
+- color+=sunColor.rgb*(sunGlint*1.45+sunSheen*.12)*(1-settings.x*.16);
++ color+=sunColor.rgb*(sunGlint*1.45+sunSheen*.12)*(globe?1:(1-settings.x*.16));
+  // Laminated panes split the strongest highlight very slightly by wavelength.
+  color+=float3(sunGlint*.045,0,-sunGlint*.025);
++ if(globe){
++  // Hand-blown clear centre, soot and thicker glass at the rolled rims.
++  // The flame and the local light share the same intensity.
++  float h=i.localPos.z;
++  float soot=smoothstep(.021,.073,h)+.45*(1-smoothstep(-.06,-.036,h));
++  float heat=exp(-660*(h+.021)*(h+.021))*lamp.x*lamp.w;
++  // The small convex globe catches a narrow sky reflection and an inner
++  // amber return along the curved shoulder. Leave the view of the wick clear.
++  float grazing=(1-nv)*(1-nv);
++  float skyBand=exp(-115*(reflectedWorld.z-.19)*(reflectedWorld.z-.19))*smoothstep(.10,.85,nv);
++  float rim=exp(-90*(nv-.34)*(nv-.34));
++  float shoulder=heat*exp(-45*(nv-.55)*(nv-.55));
++  color+=float3(.46,.19,.031)*heat*(.5+.5*nv);
++  color+=max(skyBottom.rgb,float3(.46,.56,.68))*(.45*grazing+.32*rim+.26*skyBand);
++  color+=float3(.84,.43,.105)*shoulder;
++  color*=1-.36*soot;
++  float alpha=lerp(.42,.085,lamp.x)+.37*fresnel+.20*soot+.41*sunGlint+.075*heat
++             +.27*grazing+.18*rim+.105*skyBand+.17*shoulder;
++  return float4(color,saturate(alpha)*lamp.y);
++ }
+  float opacityScale=settings.x<.5?.74:(settings.x<1.5?.82:.90);
+  if(atlas.a<.01)discard;
+  // Donor glass alpha is extremely faint on several intact panes. Keep its
+@@ -157,6 +186,45 @@
+ rw::d3d11::ObjPipeline *vehicleGlassPipeline=nil;
+ std::map<rw::Atomic*,rw::ObjPipeline*> vehicleGlassOriginals;
+ 
++struct GlassParameters {
++    rw::RawMatrix view;
++    float sunDirection[4],sunColor[4],settings[4],wiperPivots[4],wipe[32],reentry[4];
++    float lamp[4],skyTop[4],skyBottom[4];
++};
++static_assert(sizeof(GlassParameters)==320,"Glass constants must match HLSL b3");
++static GlassParameters GlassLighting(){
++    GlassParameters parameters={};parameters.view=rw::engine->currentCamera->devView;
++    const CVector &sun=CTimeCycle::GetSunDirection();parameters.sunDirection[0]=sun.x;parameters.sunDirection[1]=sun.y;parameters.sunDirection[2]=sun.z;parameters.sunDirection[3]=Max(0.0f,sun.z);
++    parameters.sunColor[0]=CTimeCycle::GetSunCoreRed()/255.0f;parameters.sunColor[1]=CTimeCycle::GetSunCoreGreen()/255.0f;parameters.sunColor[2]=CTimeCycle::GetSunCoreBlue()/255.0f;parameters.sunColor[3]=1;
++    return parameters;
++}
++static bool OpenGlassShader(){
++    if(!vehicleGlassShader){
++        auto *glass=new LeafD11::Effect;
++        if(!glass->open(vehicleGlassD11Source,"DeLorean layered glass",sizeof(GlassParameters))){
++            Log(glass->lastError().c_str());delete glass;return false;
++        }
++        vehicleGlassShader=glass;
++    }
++    return true;
++}
++static bool DrawLanternGlass(rw::Atomic *atomic,float opacity,bool lit,float brightness){
++    if(!atomic||!atomic->geometry||!OpenGlassShader())return false;
++    atomic->getPipeline()->instance(atomic);
++    auto *header=reinterpret_cast<rw::d3d11::InstanceDataHeader*>(atomic->geometry->instData);
++    if(!header)return false;
++    const CVector center(atomic->getFrame()->getLTM()->pos);
++    const bool local=SteelEnvironment::validFaces==63&&SteelEnvironment::hasPosition&&
++        (center-SteelEnvironment::lastPosition).MagnitudeSqr()<144.f&&!CustomPipes::bRenderingEnvMap;
++    auto p=GlassLighting();
++    p.settings[0]=3.f;
++    p.lamp[0]=lit?1.f:0.f;p.lamp[1]=opacity;p.lamp[2]=local?1.f:0.f;p.lamp[3]=brightness;
++    p.skyTop[0]=CTimeCycle::GetSkyTopRed()/255.f;p.skyTop[1]=CTimeCycle::GetSkyTopGreen()/255.f;p.skyTop[2]=CTimeCycle::GetSkyTopBlue()/255.f;
++    p.skyBottom[0]=CTimeCycle::GetSkyBottomRed()/255.f;p.skyBottom[1]=CTimeCycle::GetSkyBottomGreen()/255.f;p.skyBottom[2]=CTimeCycle::GetSkyBottomBlue()/255.f;
++    return vehicleGlassShader->drawAtomic(atomic,header,&p,nullptr,nullptr,0,nullptr,0,
++        local?SteelEnvironment::view:nullptr,local?SteelEnvironment::sampler:nullptr,8,true);
++}
++
+ int VehicleGlassKind(rw::Material *material){
+     if(!material || !material->texture)return -1;const char *name=material->texture->name;
+     if(!strcmp(name,"windshield")||!strcmp(name,"windshield_damage"))return 0;
+@@ -171,9 +239,7 @@
+     d3d11::defaultRenderCB_Shader(atomic,header);
+     for(const auto &mesh:glassMeshes)header->inst[mesh.first].numIndex=mesh.second;
+     if(!vehicleGlassShader || glassMeshes.empty())return;
+-    struct Parameters{RawMatrix view;float sunDirection[4],sunColor[4],settings[4],wiperPivots[4],wipe[32],reentry[4];} parameters={};parameters.view=engine->currentCamera->devView;
+-    const CVector &sun=CTimeCycle::GetSunDirection();parameters.sunDirection[0]=sun.x;parameters.sunDirection[1]=sun.y;parameters.sunDirection[2]=sun.z;parameters.sunDirection[3]=Max(0.0f,sun.z);
+-    parameters.sunColor[0]=CTimeCycle::GetSunCoreRed()/255.0f;parameters.sunColor[1]=CTimeCycle::GetSunCoreGreen()/255.0f;parameters.sunColor[2]=CTimeCycle::GetSunCoreBlue()/255.0f;parameters.sunColor[3]=1;
++    auto parameters=GlassLighting();
+     const uint32 now=CTimer::GetTimeInMilliseconds();
+     const char *frame=GetFrameNodeName(atomic->getFrame());
+     const bool exterior=frame && (strstr(frame,"windscreen") || strstr(frame,"door_") || strstr(frame,"wing_") || !strcmp(frame,"back_glass"));
+@@ -217,7 +283,7 @@
+     return atomic;
+ }
+ void InitialiseVehicleGlass(){
+-    if(!vehicleGlassShader){vehicleGlassShader=new LeafD11::Effect;if(!vehicleGlassShader->open(vehicleGlassD11Source,"DeLorean layered glass",272)){Log(vehicleGlassShader->lastError().c_str());delete vehicleGlassShader;vehicleGlassShader=nil;}}
++    if(!OpenGlassShader())return;
+     if(!vehicleGlassPipeline){vehicleGlassPipeline=rw::d3d11::ObjPipeline::create();if(vehicleGlassPipeline){vehicleGlassPipeline->instanceCB=rw::d3d11::defaultInstanceCB;vehicleGlassPipeline->uninstanceCB=rw::d3d11::defaultUninstanceCB;vehicleGlassPipeline->renderCB=VehicleGlassDraw;}}
+ }
+ void ShutdownVehicleGlass(){
+--- /dev/null
++++ b/leaf-modules/delorean/RailWagonProfile.h
+@@ -0,0 +1,32 @@
++#pragma once
++#include <algorithm>
++#include <cmath>
++
++namespace RailWagon {
++// Metres above the rail head. Blender reads the same five dimensions.
++constexpr float deck = 1.012f;
++constexpr float tip = -4.80f;
++constexpr float hinge = -0.57f; // intersection of the extended straight sections
++constexpr float crestRadius = 6.50f;
++constexpr float radius = 0.274f; // rail wheel
++
++constexpr float slope = deck / (hinge - tip);
++inline const float rampNorm = std::sqrt(1.f + slope * slope);
++inline const float crestEnd = hinge + crestRadius * slope / (1.f + rampNorm);
++
++// A circular shoulder tangent to both the incline and the deck. The wheel
++// centre travels on the concentric outer arc, meeting the slope a bit sooner.
++// Return the bottom of the wheel, or the surface for a zero radius.
++inline float profileHeight(float y, float wheelRadius)
++{
++    const float run = crestEnd - y;
++    if (run <= 0.f) return deck;
++    const float r = crestRadius + wheelRadius;
++    if (run >= r * slope / rampNorm)
++        return std::max(0.f, (y - tip) * slope + wheelRadius * (rampNorm - 1.f));
++    return deck - run * run / (r + std::sqrt(r * r - run * run));
++}
++
++inline float height(float y) { return profileHeight(y, 0.f); }
++inline float treadHeight(float y) { return profileHeight(y, radius); }
++} // namespace RailWagon
+--- /dev/null
++++ b/leaf-modules/delorean/WagonLantern.h
+@@ -0,0 +1,104 @@
++#pragma once
++#include "../horses/HorseAssets.h"
++
++namespace WagonLantern {
++using GunHorse::Vec;
++constexpr Vec shelf{.831f,2.793f,1.325f};
++
++// The authored lamp shares two materials with the chassis. Partition once
++// by complete triangles and give the separate lamp a pivot inside the globe.
++inline bool Split(GunHorse::Skin &wagon, GunHorse::Skin &lamp) {
++    lamp.bones=wagon.bones;
++    lamp.parts.clear();
++    for(auto &src:wagon.parts){
++        if(src.texture!="wagon_00"&&src.texture!="wagon_06"&&src.texture!="wagon_08")continue;
++        GunHorse::Part part;
++        part.texture=src.texture; part.flags=src.flags; part.alphaCutoff=src.alphaCutoff;
++        std::vector<int> ids(src.vertices.size(),-1);
++        for(size_t j=0;j<src.vertices.size();++j){
++            auto v=src.vertices[j];const auto &a=v.position;
++            if(a.x<.74f||a.x>.91f||a.y<2.69f||a.y>2.89f||a.z<1.1899f||a.z>1.53f)continue;
++            v.position=v.position-shelf;
++            ids[j]=int(part.vertices.size());part.vertices.push_back(v);
++        }
++        size_t remaining=0;
++        for(size_t j=0;j<src.indices.size();j+=3){
++            const auto q=src.indices.data()+j;
++            if(ids[q[0]]>=0&&ids[q[1]]>=0&&ids[q[2]]>=0){
++                for(int k=0;k<3;k++)part.indices.push_back(ids[q[k]]);
++            }else{
++                for(int k=0;k<3;k++)src.indices[remaining++]=q[k];
++            }
++        }
++        src.indices.resize(remaining);
++        if(!part.indices.empty())lamp.parts.push_back(std::move(part));
++    }
++    wagon.parts.erase(std::remove_if(wagon.parts.begin(),wagon.parts.end(),
++        [](const auto &p){return p.indices.empty();}),wagon.parts.end());
++    return lamp.parts.size()==3&&!wagon.parts.empty();
++}
++
++// A damped spring tracks the displacement of the flame tip in world space.
++// Run in game time, once per update, independent of the number of render passes.
++struct Flame {
++    Vec last{},speed{},bend{},rate{};
++    float time=0,light=1;
++    bool ready=false;
++    static Vec Limit(Vec v,float limit){
++        const float d=GunHorse::Dot(v,v);
++        return d>limit*limit?v*(limit/std::sqrt(d)):v;
++    }
++    void Step(Vec pos,Vec up,float dt){
++        if(dt<=0)return;
++        const Vec delta=pos-last;
++        if(!ready||dt>.15f||GunHorse::Dot(delta,delta)>2.25f){
++            ready=true;last=pos;speed=bend=rate={};
++        }
++        const Vec velocity=(pos-last)*(1.f/dt);
++        last=pos;
++        // Spread impulses over 60 ms so a sudden stop has comparable
++        // strength at 30 and 120 Hz even when the wick reaches its limit.
++        const Vec accel=(velocity-speed)*(1.f/(.060f+dt));
++        speed=speed+accel*dt;
++        // The tip trails acceleration. A tilted lamp still burns upward.
++        Vec target=Vec{0,0,1}*.064f-up*.064f-speed*.0021f-accel*.00115f;
++        target=Limit(target-up*GunHorse::Dot(target,up),.023f);
++        for(float left=std::min(dt,.08f);left>0;){
++            const float h=std::min(left,1.f/120.f);
++            rate=rate+((target-bend)*270.f-rate*20.f)*h;
++            bend=Limit(bend+rate*h,.026f);
++            left-=h;
++        }
++        time=std::fmod(time+dt,62.831853f);
++        light=.94f+.058f*std::sin(17.3f*time+.72f*std::sin(6.4f*time))+
++              .036f*std::sin(31.7f*time)+.019f*std::sin(49.1f*time);
++    }
++};
++
++enum class Action { None, Brake, Transfer, Remove };
++struct Gesture {
++    static constexpr float holdSeconds=.65f;
++    bool pressed=false,atLamp=false,canRemove=false;
++    float elapsed=0;
++    void Begin(bool lamp,bool removable){
++        pressed=true;atLamp=lamp;canRemove=removable&&!lamp;elapsed=0;
++    }
++    Action Step(bool down,bool nearLamp,bool removable,float dt){
++        if(!pressed)return Action::None;
++        // Releasing a completed hold never produces a brake tap. Never
++        // reassign a hold if the player walks away or the car rolls off.
++        if(!down){
++            pressed=false;
++            return elapsed<holdSeconds?Action::Brake:Action::None;
++        }
++        if(!nearLamp)atLamp=false;
++        if(!removable||nearLamp)canRemove=false;
++        elapsed+=dt;
++        if(elapsed<holdSeconds)return Action::None;
++        pressed=false;
++        if(atLamp)return Action::Transfer;
++        if(canRemove)return Action::Remove;
++        return Action::None;
++    }
++};
++} // namespace WagonLantern
+--- a/leaf-modules/delorean/rail-wagon-src/build_model.py
++++ b/leaf-modules/delorean/rail-wagon-src/build_model.py
+@@ -1,4 +1,4 @@
+-import bpy, math, os, json, random, numpy as np
++import bpy, math, os, json, random, re, numpy as np
+ from mathutils import Vector
+ from math import sin,cos,pi
+ from pathlib import Path
+@@ -170,11 +170,42 @@
+  cyl('Worn hex bolt',(x+d*.009,y,z),(x+d*.025,y,z),.016,steel,k=6)
+ 
+ # Origin on the running surface. The nose of the car points along +Y.
+-top=1.012; half=.770; deck_end=-.57; tip=-4.80; ground=-.28
++# The circular crest and the wheel envelope use the runtime dimensions.
++profile_header=Path(__file__).resolve().parents[1]/'RailWagonProfile.h'
++dimensions={name:float(value) for name,value in re.findall(
++ r'constexpr float (\w+)\s*=\s*(-?\d+\.\d+)f;',profile_header.read_text())}
++top,tip,deck_end,crest_radius,wheel_radius=(dimensions[k] for k in
++ ('deck','tip','hinge','crestRadius','radius'))
++half=.770; ground=-.28
+ pivot=-1.432; pin_z=.598
+ X=1.156; fy=2.750; fz=.956
+-slope=top/(deck_end-tip); ang=math.atan(slope)
+-def rail_z(y):return max(0,min(top,(y-tip)*slope))
++slope=top/(deck_end-tip); norm=math.hypot(1,slope)
++crest_end=deck_end+crest_radius*slope/(1+norm)
++crest_start=crest_end-crest_radius*slope/norm
++def rail_z(y,wheel=0.):
++ run=crest_end-y; r=crest_radius+wheel
++ if run<=0:return top
++ if run>=r*slope/norm:return max(0,(y-tip)*slope+wheel*(norm-1))
++ return top-r+math.sqrt(r*r-run*run)
++
++# Keep identical stations on all layers. The continuous running strip has
++# no bevel joint where the arc meets the deck or the lower straight.
++stations=np.linspace(crest_start,crest_end,49).tolist()
++def curved_board(n,x,width,a,b,m,offset,depth=None,base=None,edge=.002):
++ ys=[a]+[y for y in stations if a<y<b]+[b]
++ upper=[(y,rail_z(y)-offset) for y in ys]
++ lower=[(y,z-depth) for y,z in upper] if depth is not None else [(a,base),(b,base)]
++ o=tapered(n,x,width,lower+upper[::-1],m,edge=edge)
++ # Carry the grain around the bend. Smooth only across the shallow arc.
++ me=o.data
++ for poly in me.polygons:
++  poly.use_smooth=True
++  if abs(poly.normal.x)>.5:
++   for i in poly.loop_indices:
++    x0,y,z=me.vertices[me.loops[i].vertex_index].co
++    me.uv_layers.active.data[i].uv=(y*.37,(z-rail_z(y))*1.42)
++ me.set_sharp_from_angle(angle=math.radians(25))
++ return o
+ def mesh_object(name,v,f,uvs,m,c=A,parent=None,smooth=True):
+  me=bpy.data.meshes.new(name);me.from_pydata(v,[],f);me.update()
+  import bmesh
+@@ -230,8 +261,9 @@
+  for side in (-1,1):
+   strip('Bridged slot | inner and outer cheeks',x+side*.063,.056,y0,y1,wood[0],.147,.016)
+   strip('Split rolling surface',x+side*.054,.038,y0,y1,steel,.016)
+- strip('Inclined wheel cradle',x,.182,y1,deck_end,wood[0],.147,.016)
+- strip('Wheel cradle wear plate',x,.094,y1,deck_end,steel,.016)
++ assert y1<crest_start<deck_end<crest_end
++ curved_board('Crest | curved oak runner',x,.182,y1,deck_end,wood[0],.016,depth=.147)
++ curved_board('Crest | continuous steel tread',x,.094,y1,2.648,steel,0,depth=.016,edge=.0014)
+  # Splice tabs, inset fasteners and two bolts at each trestle.
+  for yy,lng in ((-3.83,.20),(-1.93,.36),(-1.366,.30)):
+   strip('Iron splice',x+d*.096,.009,yy-lng/2,yy+lng/2,iron,.074,.056)
+@@ -242,21 +274,21 @@
+    cyl('Countersunk runner nail',(xx,yy,zz-.018),(xx,yy,zz-.012),.009,iron,k=10)
+  # Heavy straight timber sides and an open well between the running boards.
+  box('Wagon chassis sill',(d*.573,1.165,.53),(.143,3.57,.151),wood[0])
+- for z,h in ((.702,.218),(.911,.192)):
+-  box('Broad side board',(d*.937,1.165,z),(.085,3.608,h),wood[2],edge=.0045)
++ box('Broad side board',(d*.937,1.165,.702),(.085,3.608,.218),wood[2],edge=.0045)
++ curved_board('Broad side board | shaped shoulder',d*.937,.085,-.639,2.969,wood[2],.033,base=.815,edge=.0045)
+  box('Drip moulding',(d*.947,1.157,.594),(.091,3.615,.037),wood[3],edge=.003)
+- box('Cap | weathered top rail',(d*.925,1.152,1.013),(.111,3.642,.031),wood[3],edge=.003)
+- box('Main runner',(x,1.039,.914),(.214,3.218,.164),wood[3],edge=.004)
+- box('Flat rolling surface',(x,1.039,1.004),(.094,3.218,.016),steel,edge=.0014)
++ curved_board('Cap | swept top rail',d*.925,.111,-.913,2.973,wood[3],.002,depth=.031,edge=.003)
++ curved_board('Main runner',x,.214,deck_end,2.648,wood[3],.016,base=.809,edge=.003)
+  for yy in (-.53,2.366,2.895):
+-  box('Wraparound strap',(d*.986,yy,.799),(.014,.047,.418),iron,edge=.003)
+-  for zz in (.64,.945):bolt(d*.994,yy,zz,d)
++  high=rail_z(yy)-.008
++  box('Wraparound strap',(d*.986,yy,(.59+high)/2),(.014,.047,high-.59),iron,edge=.003)
++  for zz in ((.64,) if yy<0 else (.64,.945)):bolt(d*.994,yy,zz,d)
+  for yy in (-.013,.83,1.737,2.15):
+   for zz in (.659,.951):cyl('Carriage bolt',(d*.977,yy,zz),(d*.988,yy,zz),.012,iron,k=10)
+  # Hinged connection at the crest is on the outside face, partly over the box.
+- tapered('Knee plate | crest',d*.999,.017,[(-.857,.834),(-.546,.912),(-.322,.912),(-.322,.978),(-.557,.978),(-.857,.890)],iron)
+- for yy in (-.803,-.55,-.38):bolt(d*1.008,yy,rail_z(yy)-.068,d,.014)
+- box('Shoulder block | ramp end',(d*.924,-.683,.897),(.131,.164,.120),wood[0])
++ curved_board('Shoulder block | ramp end',d*.926,.129,-.913,-.639,wood[0],.033,depth=.126)
++ curved_board('Knee plate | rolled iron',d*.998,.017,-.90,-.22,iron,.042,depth=.066)
++ for yy in (-.845,-.53,-.282):bolt(d*1.007,yy,rail_z(yy)-.075,d,.014)
+  # Trestle feet stand just inboard of the timbers. Two pale cross ties below.
+  yy=-2.01;zz=rail_z(yy)-.139
+  box('Timber trestle upright',(d*.644,yy,(ground+zz)/2),(.104,.118,zz-ground),wood[1],edge=.004)
+@@ -267,6 +299,18 @@
+   zz=rail_z(yy)-.118
+   box('Tie end plate',(x+d*.099,yy,zz),(.012,.052,.163),iron,edge=.001)
+   for of in (-.045,.045):bolt(x+d*.106,yy,zz+of,d,.010)
++# Keep the iron landing shoes under the feathered ends on the game rails.
++for d,label in ((-1,'left'),(1,'right')):
++ v=[]; faces=[(3,2,1,0)]
++ for y,inner,outer,z,depth in ((-4.840,.733,1.135,-.012,.075),(-4.765,.709,1.148,.005,.133),
++   (-4.550,.705,1.105,.039,.179),(-4.325,.726,.944,.090,.113),(-4.180,.731,.822,.118,.025)):
++  v.extend([(d*inner,y,z),(d*min(outer,.815),y,z),(d*outer,y,z-depth),(d*inner,y,z-depth)])
++ for j in range(0,len(v)-4,4):
++  for i in range(4):
++   k=(i+1)%4;faces.append((j+i,j+k,j+k+4,j+i+4))
++ faces.append(tuple(range(len(v)-4,len(v))))
++ shoe=mesh_object('Rail landing shoe '+label,v,faces,[((y+4.84)*1.1,abs(x)+z*.55) for x,y,z in v],steel,smooth=False)
++ bevel=shoe.modifiers.new('Dressed casting edges','BEVEL');bevel.width=.003;bevel.segments=2
+ for yy in (-4.181,-3.194,-2.01):
+  box('Pale hewn cross tie',(0,yy,rail_z(yy)-.124),(1.365,.123,.124),wood[1],edge=.004)
+  for d in (-1,1):postbolt(d*.591,yy,rail_z(yy)-.061)
+@@ -275,12 +319,13 @@
+ for i in range(16):
+  box('Wagon bed | individually sawn boards',(0,-.525+i*.222,.775),(1.803,.217,.068),wood[3 if i%4 else 2],edge=.003)
+ for yy in (-.609,2.942):
+- for z in (.684,.887):
+-  box('End board',(0,yy,z),(1.797,.056,.195),wood[2],edge=.004)
++ for z,h in ((.684,.195),(.855,.13) if yy<0 else (.887,.195)):
++  box('End board',(0,yy,z),(1.797,.056,h),wood[2],edge=.004)
+  for x in (-.475,.475):
+   face=yy+(.035 if yy>0 else -.035)
+-  box('End gate iron',(x,face,.779),(.041,.016,.381),iron,edge=.002)
+-  for z in (.631,.927):cyl('Gate nut',(x,face-.015,z),(x,face+.015,z),.015,steel,k=6)
++  high=.911 if yy<0 else .969
++  box('End gate iron',(x,face,(.588+high)/2),(.041,.016,high-.588),iron,edge=.002)
++  for z in (.631,high-.042):cyl('Gate nut',(x,face-.015,z),(x,face+.015,z),.015,steel,k=6)
+ 
+ 
+ # Tapered spokes are dished outwards to the felloes, with fitted iron bands.
+@@ -433,7 +478,7 @@
+   o.rotation_euler.x=rot;o.keyframe_insert('rotation_euler',index=0,frame=f)
+ for n,loc in (('CAR_PARK_ANCHOR',(0,.15,top)),('RAMP_EXIT',(0,tip,0)),('RAIL_HANDOFF',(0,tip-1.433,0))):empty(n,loc,A)
+ rear_y=-1.145
+-rear_z=rail_z(rear_y)+.274/math.cos(ang)
++rear_z=rail_z(rear_y,wheel_radius)+wheel_radius
+ min_dist=99.
+ for frame in range(12,29):
+  S.frame_set(frame)
+@@ -441,7 +486,7 @@
+   for v in o.data.vertices:
+    pos=o.matrix_world@v.co
+    if abs(abs(pos.x)-half)>.114:continue
+-   gap=math.hypot(pos.y-rear_y,pos.z-rear_z)-.274
++   gap=math.hypot(pos.y-rear_y,pos.z-rear_z)-wheel_radius
+    min_dist=min(min_dist,gap)
+    assert gap>-.0005, (o.name,frame,gap)
+    if frame==28:assert pos.z<rail_z(pos.y)-.012,(o.name,pos.z)
+@@ -562,7 +607,9 @@
+ for c in (A,M):
+  for o in c.objects:o.select_set(True)
+ bpy.ops.export_scene.gltf(filepath=str(P/'NightWagon.glb'),use_selection=True,export_extras=True,export_yup=True,export_apply=True,export_animation_mode='SCENE')
+-(P/'rail-wagon-dimensions.json').write_text(json.dumps(dict(rampTipY=tip,rampJoinY=deck_end,deckZ=top,rampTipZ=0,railGauge=2*half,carParkY=.15,leverFrames=[12,28],leverDegrees=-145,chockDegrees=145,leverPivot=[X,fy,fz],brakePivot=[0,pivot,pin_z]),indent=2))
++(P/'rail-wagon-dimensions.json').write_text(json.dumps(dict(rampTipY=tip,rampJoinY=deck_end,deckZ=top,rampTipZ=0,
++ crestStartY=crest_start,crestEndY=crest_end,crestRadius=crest_radius,wheelRadius=wheel_radius,
++ railGauge=2*half,carParkY=.15,leverFrames=[12,28],leverDegrees=-145,chockDegrees=145,leverPivot=[X,fy,fz],brakePivot=[0,pivot,pin_z]),indent=2))
+ if os.environ.get('LEAF_RAIL_WAGON_RENDER'):
+  G.hide_viewport=False
+  for cam,n,w,h in ((co,'NightWagon',1920,1080),(side,'FrontWheel',1280,1152),(close,'RedLever',1344,1152)):

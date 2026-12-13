@@ -448,3 +448,19 @@ a stationary van through its fully open ramp. It does not steer,
 alter collision, change the cargo fit check, or brake in reverse.
 Scripted native approaches passed with the Part I and II DeLoreans
 and a centered Manana. The off-center Manana was correctly rejected.
+
+### Curved rail wagon ramp and lantern shelf
+
+Apply rail-wagon-curved-ramp.patch after rail-wagon-lanterns.patch.
+Build the module and recook the separate Night Wagon mesh with the
+updated Blender generator in the matching local source checkout.
+The curved ramp and wheel path use the same dimensions. The game
+continues to use stock tracks. Tap Tab for the brake, hold Tab by the
+shelf to take or replace the lantern, and hold Tab at the feet to
+clear the empty wagon. The vehicle glass shader is shared and the
+inner flame reacts to movement and flickers.
+
+Apply hand-lantern-grip.patch last. It seats the handle inside the
+curled fingers by aligning the hand and rolling the forearm, without
+changing the elbow pose, wagon light, or throw. No mesh, texture,
+binary, film footage or Blender project is included in these patches.
