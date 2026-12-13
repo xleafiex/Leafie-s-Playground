@@ -474,3 +474,31 @@ Player Setup use the Moonlit presentation. Text fallbacks repair
 missing captions while preserving original translations. Existing
 controls, settings, menu sound requests, and specialized rebinding
 UI are retained.
+
+
+### Moonlit water and blinking
+
+Apply moonlit-menu-motion.patch after moonlit-settings.patch. It
+animates the water reflections and occasional blinks using masked
+draws over the existing artwork. The art files, menu sound and layout
+are unchanged. Tested in native 1280 by 720 and 1024 by 768 captures.
+
+
+### Moonlit pause screens and Escape
+
+Apply moonlit-escape-cues.patch and moonlit-cherry-cursor.patch after
+moonlit-menu-motion.patch. Escape no longer plays the pause/resume
+cue, but other menu actions keep their sounds. The cursor is a
+compact green cherry leaf with the existing hotspot.
+
+Apply moonlit-pause-pages.patch next. Briefs and Stats use the
+Moonlit presentation; the world map uses the same header without
+changing native pan, zoom, markers or legend.
+
+### Rail wagon feet
+
+Apply rail-wagon-foot-fit.patch after the curved ramp and hand
+lantern patches. The castings fit independently to the rail-head
+survey in Liberty City and San Andreas. The ramps, brake behavior,
+and DeLorean rollout are unchanged. The locally authored wagon
+model is a separate input; no mesh, textures or binaries are included.

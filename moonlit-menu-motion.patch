@@ -1,0 +1,72 @@
+--- a/src/core/Frontend.cpp
++++ b/src/core/Frontend.cpp
+@@ -2346,6 +2346,69 @@
+     const CRGBA white(255,255,255,255);
+     const float artWidth=Max(W,H*1.777f),artHeight=artWidth/1.777f;
+     moonlitArt.Draw(CRect(W-artWidth,(H-artHeight)*.5f,W,(H+artHeight)*.5f),white);
++    // Map positions in the original artwork, not a specific monitor or window.
++    const uint32 phaseTime=CTimer::GetTimeInMillisecondsPauseMode();
++    const float seconds=(phaseTime%60000)*.001f;
++    const float z=RwCameraGetNearClipPlane(Scene.camera),inv=1.f/z;
++    moonlitArt.SetRenderState();
++    auto point=[&](RwIm2DVertex *p,float x,float y,float u,float v){
++        RwIm2DVertexSetScreenX(p,W-artWidth+x*artWidth/1672.f);
++        RwIm2DVertexSetScreenY(p,(H-artHeight)*.5f+y*artHeight/941.f);
++        RwIm2DVertexSetScreenZ(p,RwIm2DGetNearScreenZ());
++        RwIm2DVertexSetCameraZ(p,z);RwIm2DVertexSetRecipCameraZ(p,inv);
++        RwIm2DVertexSetIntRGBA(p,255,255,255,255);
++        RwIm2DVertexSetU(p,u/1672.f+1.f/1024,inv);
++        RwIm2DVertexSetV(p,v/941.f+1.f/1024,inv);
++    };
++    // Separate strips between the foreground railings, taper before the leaves and blanket.
++    struct Water {int left,right,base;};
++    const Water pools[]={{923,950,516},{958,989,535},{998,1033,566},{1042,1075,568},
++        {1085,1115,546},{1125,1156,529},{1165,1181,507}};
++    const float angle=seconds*.104719755f;
++    for(auto pool:pools){
++        RwIm2DVertex strip[96];int n=0;
++        for(int i=0;i<=42;++i){
++            float k=i/42.f,y=486+(pool.base-486)*k;
++            float a=sinf(3.14159265f*k);
++            float drift=sinf(y*.49f-angle*23+pool.left*.044f);
++            float shift=a*(2.6f*drift+1.1f*sinf(y*.74f+angle*17));
++            float wave=a*1.28f*sinf(y*.31f-angle*15+pool.left*.084f);
++            point(strip+n++,pool.left,y,pool.left+shift,y+wave);
++            point(strip+n++,pool.right,y,pool.right+shift,y+wave);
++        }
++        RwIm2DRenderPrimitive(rwPRIMTYPETRISTRIP,strip,n);
++    }
++    // Reuse the painted lashes. Lower the top lid, compressing only the visible iris.
++    unsigned tick=phaseTime%17600;
++    for(unsigned beat:{4400u,9650u,13600u})if(tick>=beat&&tick<beat+205){
++        float elapsed=float(tick-beat);
++        float k=elapsed<75?elapsed/75:elapsed<100?1.f:(205-elapsed)/105;
++        float blink=k*k*(3-2*k);
++        struct Lid {float x,top,edge,base;};
++        const Lid leftEye[]={{1289,304,314,314},{1297,287,302,318},{1304,280,297,322},
++            {1311,276,293,323},{1319,273,291,319},{1326,273,289,314},{1336,284,292,309},{1346,293,302,302}};
++        const Lid rightEye[]={{1378,249,258,258},{1387,232,252,265},{1396,223,245,271},
++            {1407,223,240,271},{1417,222,238,267},{1427,222,237,263},{1436,224,240,253},{1443,227,235,235}};
++        auto closeEye=[&](const Lid *eye){
++            RwIm2DVertex strip[16];
++            for(int row=0;row<3;row++){
++                int n=0;
++                for(int i=0;i<8;++i){
++                    auto p=eye[i];float shift=blink*(p.base-p.edge)*.995f;
++                    float ys[]={p.top-7,p.top,p.edge,p.base};
++                    for(int r=row;r<=row+1;r++)
++                        point(strip+n++,p.x,ys[r]+((r==1||r==2)?shift:0),p.x,ys[r]);
++                }
++                RwIm2DRenderPrimitive(rwPRIMTYPETRISTRIP,strip,n);
++            }
++        };
++        closeEye(leftEye);closeEye(rightEye);
++    }
++    RwRenderStateSet(rwRENDERSTATETEXTURERASTER,nil);
++
++
++
++
+     // A quiet edge on narrow monitors keeps text legible over the illustration.
+     if(W/H<1.65f)CSprite2d::DrawRect(CRect(0,0,W*.4f,H),CRGBA(12,8,31,152));
+     if(!MoonlitSettings(page)){

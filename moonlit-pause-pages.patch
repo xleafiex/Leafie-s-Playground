@@ -1,0 +1,67 @@
+--- a/src/core/Frontend.cpp
++++ b/src/core/Frontend.cpp
+@@ -927,6 +927,7 @@
+ static bool MoonlitSettings(int page)
+ {
+  switch(page){
++ case MENUPAGE_BRIEFS:case MENUPAGE_STATS:case MENUPAGE_MAP:
+  case MENUPAGE_SKIN_SELECT:case MENUPAGE_CONTROLLER_PC:case MENUPAGE_MOUSE_CONTROLS:
+  case MENUPAGE_LANGUAGE_SETTINGS:case MENUPAGE_DISPLAY_SETTINGS:
+  case MENUPAGE_SOUND_SETTINGS:
+@@ -2583,7 +2584,11 @@
+         bMenuChangeOngoing=false;
+         MoonlitDraw(m_nCurrScreen,m_nCurrOption);
+         if(MoonlitSettings(m_nCurrScreen)){
+-            CSprite2d::DrawRect(CRect(0,0,SCREEN_WIDTH,SCREEN_HEIGHT),CRGBA(17,8,35,154));
++            const bool map=m_nCurrScreen==MENUPAGE_MAP;
++            if(map){
++                PrintMap();
++                CSprite2d::DrawRect(CRect(0,0,SCREEN_WIDTH,MENU_Y(57.f)),CRGBA(17,8,35,211));
++            } else CSprite2d::DrawRect(CRect(0,0,SCREEN_WIDTH,SCREEN_HEIGHT),CRGBA(17,8,35,154));
+             CSprite2d::DrawRect(CRect(MENU_X_LEFT_ALIGNED(30.f),MENU_Y(56.f),MENU_X_RIGHT_ALIGNED(30.f),MENU_Y(57.f)),CRGBA(255,167,210,176));
+             if(playgroundLogo.m_pTexture){
+                 auto *r=RwTextureGetRaster(playgroundLogo.m_pTexture);
+@@ -3656,7 +3661,11 @@
+ void
+ CMenuManager::PrintBriefs()
+ {
+-	CFont::SetColor(CRGBA(0, 0, 0, FadeIn(255)));
++    const bool moonlit=moonlitArt.m_pTexture && moonlitType.m_pTexture;
++    if(moonlit)
++        CSprite2d::DrawRect(CRect(MENU_X_LEFT_ALIGNED(83.f), MENU_Y(114.f),
++            MENU_X_RIGHT_ALIGNED(62.f), MENU_Y(284.f)), CRGBA(19,10,38,215));
++    CFont::SetColor(moonlit ? CRGBA(255,244,252,FadeIn(255)) : CRGBA(0,0,0,FadeIn(255)));
+ 	CFont::SetRightJustifyOff();
+ 	CFont::SetFontStyle(FONT_LOCALE(FONT_STANDARD));
+ 	CFont::SetScale(MENU_X(MEDIUMTEXT_X_SCALE), MENU_Y(MEDIUMTEXT_Y_SCALE));
+@@ -3693,7 +3702,11 @@
+ 	static float scrollY = 0;
+ 
+ 	int rowNum = CStats::ConstructStatLine(99999);
+-	CSprite2d::Draw2DPolygon(MENU_X_LEFT_ALIGNED(90.0f), MENU_Y(142.0f),
++    const bool moonlit=moonlitArt.m_pTexture && moonlitType.m_pTexture;
++    if(moonlit)
++        CSprite2d::DrawRect(CRect(MENU_X_LEFT_ALIGNED(89.f), MENU_Y(122.f),
++            MENU_X_RIGHT_ALIGNED(91.f), MENU_Y(322.f)), CRGBA(19,10,38,215));
++    else CSprite2d::Draw2DPolygon(MENU_X_LEFT_ALIGNED(90.0f), MENU_Y(142.0f),
+ 		MENU_X_LEFT_ALIGNED(543.0f), MENU_Y(142.f),
+ 		MENU_X_LEFT_ALIGNED(107.0f), MENU_Y(316.f),
+ 		MENU_X_LEFT_ALIGNED(531.f), MENU_Y(299.f), CRGBA(LIST_BACKGROUND_COLOR.r, LIST_BACKGROUND_COLOR.g, LIST_BACKGROUND_COLOR.b, FadeIn(LIST_BACKGROUND_COLOR.a)));
+@@ -3768,7 +3781,7 @@
+ 			if (y >= MENU_Y(STATS_TOP_Y + STATS_FADING_AREA_LENGTH) && y <= MENU_Y(STATS_BOTTOM_Y - STATS_FADING_AREA_LENGTH))
+ 				alpha = 255.0f;
+ 
+-			CFont::SetColor(CRGBA(0, 0, 0, FadeIn(Min(255.f, alpha))));
++			CFont::SetColor(moonlit ? CRGBA(255,244,252,FadeIn(Min(255.f,alpha))) : CRGBA(0,0,0,FadeIn(Min(255.f,alpha))));
+ 			CFont::SetRightJustifyOff();
+ 			CFont::PrintString(MENU_X_LEFT_ALIGNED(STATS_ROW_LEFT_MARGIN), y, gUString);
+ 			CFont::SetRightJustifyOn();
+@@ -3800,7 +3813,7 @@
+ #else
+ 	CFont::SetScale(MENU_X(SMALLTEXT_X_SCALE), MENU_Y(SMALLTEXT_Y_SCALE));
+ #endif
+-	CFont::SetColor(CRGBA(0, 0, 0, FadeIn(255)));
++	CFont::SetColor(moonlit ? CRGBA(255,210,234,FadeIn(255)) : CRGBA(0,0,0,FadeIn(255)));
+ 	CFont::SetDropShadowPosition(0);
+ 
+ 	CFont::PrintString(MENU_X_LEFT_ALIGNED(STATS_RATING_X) - CFont::GetStringWidth(gUString2, true) / 2.f, MENU_Y(STATS_RATING_Y_2), gUString2);

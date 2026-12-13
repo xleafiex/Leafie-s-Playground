@@ -1,0 +1,78 @@
+--- a/src/core/Frontend.cpp
++++ b/src/core/Frontend.cpp
+@@ -574,6 +574,10 @@
+ 	RwRenderStateSet(rwRENDERSTATEVERTEXALPHAENABLE, (void*)TRUE);
+ }
+ 
++#ifdef LEAF_OPEN_WORLD
++static bool quietPauseEscape = false;
++#endif
++
+ void
+ CMenuManager::Initialise(void)
+ {
+@@ -593,7 +597,10 @@
+ 	if (!m_OnlySaveMenu)
+ 		m_nCurrScreen = MENUPAGE_NONE;
+ 	DMAudio.ChangeMusicMode(MUSICMODE_FRONTEND);
+-	DMAudio.PlayFrontEndSound(SOUND_FRONTEND_MENU_STARTING, 0);
++#ifdef LEAF_OPEN_WORLD
++	if (!quietPauseEscape)
++#endif
++		DMAudio.PlayFrontEndSound(SOUND_FRONTEND_MENU_STARTING, 0);
+ 	DMAudio.Service();
+ 	DMAudio.SetMusicMasterVolume(m_PrefsMusicVolume);
+ 	DMAudio.SetEffectsMasterVolume(m_PrefsSfxVolume);
+@@ -2602,7 +2609,8 @@
+ 		mouse.Translate(m_nMousePosX, m_nMousePosY);
+ 		shad.Translate(m_nMousePosX, m_nMousePosY);
+ #ifdef LEAF_OPEN_WORLD
+-        if(!DrawPlaygroundLeafCursor(mouse))
++        const float leafSize = Min(19.0f, Max(14.0f, SCREEN_HEIGHT / 67.5f));
++        if(!DrawPlaygroundLeafCursor(CRect(m_nMousePosX, m_nMousePosY, m_nMousePosX + leafSize, m_nMousePosY + leafSize)))
+ #endif
+         {
+ 		m_aFrontEndSprites[MENUSPRITE_MOUSE].Draw(shad, CRGBA(100, 100, 100, 50));
+@@ -2836,7 +2844,8 @@
+ 		mouse.Translate(m_nMousePosX, m_nMousePosY);
+ 		shad.Translate(m_nMousePosX, m_nMousePosY);
+ #ifdef LEAF_OPEN_WORLD
+-        if(!DrawPlaygroundLeafCursor(mouse))
++        const float leafSize = Min(19.0f, Max(14.0f, SCREEN_HEIGHT / 67.5f));
++        if(!DrawPlaygroundLeafCursor(CRect(m_nMousePosX, m_nMousePosY, m_nMousePosX + leafSize, m_nMousePosY + leafSize)))
+ #endif
+         {
+ 		m_aFrontEndSprites[MENUSPRITE_MOUSE].Draw(shad, CRGBA(100, 100, 100, 50));
+@@ -5919,6 +5928,10 @@
+ 			else
+ 				m_bMenuActive = !m_bMenuActive;
+ 
++#ifdef LEAF_OPEN_WORLD
++			quietPauseEscape = escape && !m_bGameNotLoaded && !m_OnlySaveMenu &&
++				!m_bShutDownFrontEndRequested && !m_bStartUpFrontEndRequested;
++#endif
+ 			if (m_bMenuActive) {
+ 				if (_InputMouseNeedsExclusive()) {
+ 					_InputShutdownMouse();
+@@ -5979,6 +5992,9 @@
+ 				CTimer::Update();
+ 				m_OnlySaveMenu = false;
+ 			}
++#ifdef LEAF_OPEN_WORLD
++			quietPauseEscape = false;
++#endif
+ 		}
+ 	}
+ 
+@@ -6031,7 +6047,10 @@
+ 	if (m_nCurrScreen == MENUPAGE_SOUND_SETTINGS)
+ 		DMAudio.StopFrontEndTrack();
+ 
+-	DMAudio.PlayFrontEndSound(SOUND_FRONTEND_MENU_STARTING, 0);
++#ifdef LEAF_OPEN_WORLD
++	if (!quietPauseEscape)
++#endif
++		DMAudio.PlayFrontEndSound(SOUND_FRONTEND_MENU_STARTING, 0);
+ 	DMAudio.ChangeMusicMode(MUSICMODE_GAME);
+ 	if (m_bSpritesLoaded) {
+ 		printf("REMOVE frontend\n");

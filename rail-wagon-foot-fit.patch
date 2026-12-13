@@ -1,0 +1,150 @@
+--- a/leaf-modules/delorean/RailWagon.h
++++ b/leaf-modules/delorean/RailWagon.h
+@@ -5,6 +5,7 @@
+ #include <memory>
+ #include "../horses/HorseRender.h"
+ #include "NightGlass.h"
++#include "WagonFeet.h"
+ #include "RailWagonProfile.h"
+ namespace { bool TransferLantern(bool take); }
+ namespace RailWagon {
+@@ -186,7 +187,11 @@
+    (other->origin-w->origin).MagnitudeSqr()<((horses||other->team[0])?148.f:69.f))return false;
+  if(!LoadSkin(folder))return false;
+  if(!shelfLamp.Clump()&&!shelfLamp.Create(skin.lamp,folder))return false;
+- if(!w->mesh.Create(skin,folder))return false;
++ GunHorse::Skin fitted=skin;
++ const bool seated=WagonFeet::Fit(fitted,w->route,w->origin+w->forward*(tip+.19f)+w->up*railHead,w->right,w->forward,w->up);
++ (void)seated;
++ WagonFeet::Batch(fitted);
++ if(!w->mesh.Create(fitted,folder))return false;
+  w->surface.lit=Night();
+  w->surface.flame.time=std::fmod(std::abs(pose.position.y),6.28f);
+  if(standalone){
+--- /dev/null
++++ b/leaf-modules/delorean/WagonFeet.h
+@@ -0,0 +1,124 @@
++#pragma once
++// The two castings have to meet the actual rail heads, not the approximate
++// centreline used for train physics. Only the ten appended saddle batches
++// have this layout. Old meshes and unsurveyed routes keep their bind pose.
++namespace WagonFeet {
++struct Head { float s,x,y,z,g,l,r;int band; };
++struct Shift { float x=0,z=0; };
++inline bool Sample(FILE* f,int route,const CVector& at,const CVector& right,const CVector& forward,const CVector& up,Shift (&shift)[2]){
++ if(!f||route<0||route>=6)return false;
++ char line[384];Head prev{};bool prior=false;
++ if(!fgets(line,sizeof line,f)||strncmp(line,"route,segment,t,distance,x,y,z,gauge,left_z,right_z,offset,band",63))return false;
++ const auto along=[&](const Head &h){return DotProduct(CVector(h.x,h.y,h.z)-at,forward);};
++ for(int n=0;n<50000&&fgets(line,sizeof line,f);++n){
++  int id=0;Head v{};
++  if(sscanf(line,"%d,%*d,%*f,%f,%f,%f,%f,%f,%f,%f,%*f,%d",&id,&v.s,&v.x,&v.y,&v.z,&v.g,&v.l,&v.r,&v.band)!=9)return false;
++  if(id!=route)continue;
++  if(!std::isfinite(v.s+v.x+v.y+v.z+v.g+v.l+v.r)||v.g<1.45f||v.g>2.4f||std::abs(v.z-(v.l+v.r)*.5f)>.016f)return false;
++  if(prior&&prev.band==v.band&&v.s>prev.s&&v.s-prev.s<1.96f){
++   const float lo=along(prev),hi=along(v);
++   if(lo<=0.f&&hi>=0.f&&hi-lo>.1f){
++    const float t=-lo/(hi-lo);
++    const auto blendHead=[t](float a,float b){return a+(b-a)*t;};
++    const float gauge=blendHead(prev.g,v.g);
++    const auto mid=CVector(blendHead(prev.x,v.x),blendHead(prev.y,v.y),blendHead(prev.z,v.z))-at;
++    const float dx=DotProduct(mid,right);
++    if(std::abs(dx)<.45f&&std::abs(mid.z)<.54f){
++     for(int j=0;j<2;++j){
++      const float side=j?1.f:-1.f;
++      CVector pt=mid;pt.z=(j?blendHead(prev.r,v.r):blendHead(prev.l,v.l))-at.z;
++      shift[j]={dx+side*(gauge*.5f-.77f),DotProduct(pt,up)};
++      if(std::abs(shift[j].x)>.77f||std::abs(shift[j].z)>.54f)return false;
++     }
++     return true;
++    }
++   }
++  }
++  prior=true;prev=v;
++ }
++ return false;
++}
++inline FILE *Survey(){
++ HMODULE m=nullptr;
++ const auto entry=LeafMods::PackageExport("time-trains","LeafGetMod");
++ if(!entry||!GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS|GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,reinterpret_cast<LPCWSTR>(entry),&m))return nullptr;
++ wchar_t path[2048];const auto n=GetModuleFileNameW(m,path,2048);
++ if(!n||n>=2048)return nullptr;
++ auto end=wcsrchr(path,L'\\');if(!end)return nullptr;
++ return _wfopen((std::wstring(path,end+1)+L"assets\\rail-heads.csv").c_str(),L"rb");
++}
++// Tapered cross-gauge adapters bridge the casting to the fixed steel apron.
++// Nothing above the apron or in the wheel path is moved.
++inline void Adapter(GunHorse::Part& part,float x,Shift delta){
++ using namespace GunHorse;
++ auto quad=[&](Vec a,Vec b,Vec c,Vec d){
++  const auto normal=Normal(Cross(b-a,c-a));
++  const auto k=uint32_t(part.vertices.size());
++  for(auto t:{a,b,c,d}){
++   Vertex v{};v.position=t;v.normal=normal;v.weights[0]=1;
++   v.color[0]=v.color[1]=v.color[2]=uint8_t(94+27*normal.z+9*normal.x);v.color[3]=255;
++   v.uv[0]=t.y*2.f;v.uv[1]=t.z*2.f+t.x;
++   part.vertices.push_back(v);
++  }
++  for(unsigned i:{0u,1u,2u,0u,2u,3u})part.indices.push_back(k+i);
++ };
++ auto block=[&](float a,float b,float c,float d,float z0,float z1){
++  Vec lo[4],hi[4];
++  for(int i=0;i<4;i++){
++   float t=i<2?.119f:.353f;float z=t*(1.012f/4.23f)-.016f;
++   lo[i]={i==0||i==3?a:b,t-4.8f,z+z0};
++   hi[i]={i==0||i==3?c:d,t-4.8f,z+z1};
++  }
++  quad(lo[3],lo[2],lo[1],lo[0]);quad(hi[0],hi[1],hi[2],hi[3]);
++  for(int i=0;i<4;i++){int j=(i+1)%4;quad(lo[i],lo[j],hi[j],hi[i]);}
++ };
++ float u=x+delta.x;
++ if(delta.z<-.062f)
++  block(u-.079f,u+.079f,x-.077f,x+.077f,delta.z-.003f,.0005f);
++ else{
++  const float z=(std::min)(delta.z-.012f,-.027f);
++  block((std::min)(x,u)-.073f,(std::max)(x,u)+.073f,(std::min)(x,u)-.073f,(std::max)(x,u)+.073f,z-.022f,z);
++  block(x-.071f,x+.071f,x-.071f,x+.071f,z-.001f,.0005f);
++  block(u-.071f,u+.071f,u-.071f,u+.071f,z-.001f,delta.z+.001f);
++ }
++}
++inline bool Fit(GunHorse::Skin& skin,int route,CVector at,CVector right,CVector forward,CVector up){
++ if(skin.parts.size()<10)return false;
++ const auto first=skin.parts.size()-10;
++ for(int j=0;j<2;++j){
++  auto k=first+j*5;
++  if(skin.parts[k].indices.size()!=28124*3||skin.parts[k+1].indices.size()!=31016*3||
++   skin.parts[k].texture!="wagon_00"||skin.parts[k+1].texture!="wagon_06")return false;
++ }
++ Shift d[2];auto f=Survey();if(!f)return false;
++ bool ok=Sample(f,route,at,right,forward,up,d);fclose(f);if(!ok)return false;
++ for(int j=0;j<2;++j){
++  const auto k=first+5*j;
++  for(auto i:{k,k+1})for(auto&v:skin.parts[i].vertices){v.position.x+=d[j].x;v.position.z+=d[j].z;}
++  Adapter(skin.parts[k],j?.77f:-.77f,d[j]);
++ }
++ return true;
++}
++
++// HorseRender uploads one raster per part. Fold only the new batches into
++// matching opaque materials after applying the per-instance offsets. Keep
++// the original triangle winding, joints, seams and both 16-bit limits.
++inline void Batch(GunHorse::Skin& mesh){
++ auto &parts=mesh.parts;
++ if(parts.size()!=17||parts[7].texture!="wagon_00"||parts[12].texture!="wagon_00")return;
++ for(size_t i=7;i<parts.size();++i){
++  auto &src=parts[i];
++  for(size_t j=0;j<i;++j){
++   auto &dst=parts[j];
++   if(dst.vertices.empty()||src.texture!=dst.texture||src.flags!=dst.flags||src.alphaCutoff!=dst.alphaCutoff||
++      src.vertices.size()+dst.vertices.size()>65000||src.indices.size()+dst.indices.size()>65000*3)continue;
++   const auto base=uint32_t(dst.vertices.size());
++   dst.vertices.insert(dst.vertices.end(),src.vertices.begin(),src.vertices.end());
++   dst.indices.reserve(dst.indices.size()+src.indices.size());
++   for(auto index:src.indices)dst.indices.push_back(base+index);
++   src={};break;
++  }
++ }
++ parts.erase(std::remove_if(parts.begin()+7,parts.end(),[](const auto &part){return part.vertices.empty();}),parts.end());
++}
++}
