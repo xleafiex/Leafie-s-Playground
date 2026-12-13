@@ -429,3 +429,12 @@ wagon; tap Tab beside a loaded wagon to release the DeLorean first.
 The handheld lantern has an inner flame, transparent glass, amber
 lighting, and the existing game fire effect on impact. No assets
 from other games are included.
+
+
+### Value Van roof lamps
+
+Apply value-van-roof-lamps.patch after value-van-seat-transfer.patch.
+The six donor roof lenses stay visible when off, with their original
+unlit face textures. Switching them on selects the matching lit faces
+and enables the existing ground lighting; switching them off clears
+both. In-game checks covered daylight and night.

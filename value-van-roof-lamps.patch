@@ -1,0 +1,55 @@
+--- a/ValueVan.cpp
++++ b/ValueVan.cpp
+@@ -224,13 +224,42 @@
+  CVector stabiliserAt{},stabiliserVel{};bool stabiliserFree=false;unsigned last=0,blockedAt=0,releaseAt=0;
+  int rolling=-1;RpClump *rollingMesh=nil;bool restoreBrake=false;
+  CAutomobile *Get(){auto*v=CPools::GetVehicle(ref);return v&&v->IsCar()&&v->GetClump()==cl?(CAutomobile*)v:nil;}
++ // The single registered Value Van owns this roof overlay, not the lower
++ // lightsoff bumper group. Use the donor's own unlit and lit lens textures.
++ void Roof(bool on){
++  if(!cl||!lamp)return;
++  const int slot=CTxdStore::FindTxdSlot(ValueVanBase::Alias);
++  if(slot<0){Visible(cl,lamp,on);return;}
++  CTxdStore::PushCurrentTxd();CTxdStore::SetCurrentTxd(slot);
++  auto *bank=RwTexDictionaryGetCurrent();
++  auto *texture=bank?RwTexDictionaryFindNamedTexture(bank,on?"frontlightson":"frontlights"):nullptr;
++  if(texture){
++   struct Lens{RwFrame *frame;RwTexture *texture;bool on;};
++   Lens lens{lamp,texture,on};
++   RpClumpForAllAtomics(cl,[](RpAtomic *a,void *context)->RpAtomic*{
++    auto *l=static_cast<Lens*>(context);
++    if(RpAtomicGetFrame(a)==l->frame&&RpAtomicGetGeometry(a)){
++     RpGeometryForAllMaterials(RpAtomicGetGeometry(a),[](RpMaterial *m,void *ctx)->RpMaterial*{
++      auto *d=static_cast<Lens*>(ctx);
++      RpMaterialSetTexture(m,d->texture);
++      m->surfaceProps=d->on?RwSurfaceProperties{6.f,0.f,0.f}:RwSurfaceProperties{1.f,0.f,1.f};
++      return m;
++     },context);
++    }
++    return a;
++   },&lens);
++  }
++  CTxdStore::PopCurrentTxd();
++  Visible(cl,lamp,texture!=nullptr||on);
++ }
++
+  bool Bind(CAutomobile *v){
+   ref=CPools::GetVehicleRef(v);cl=v->GetClump();
+   const auto body=Pose(v->GetMatrix());
+   door.Bind(cl,"gmcdoor",body);ramp.Bind(cl,"ramp",body);rampRoot.Bind(cl,"rampsdummy",body);
+   stabiliser.Bind(cl,"stabiliser",body);rods.Bind(cl,"rods",body);
+   left.Bind(cl,"doorldummy",body);right.Bind(cl,"doorrdummy",body);
+-  lamp=Frame(RpClumpGetFrame(cl),"spotlights");Visible(cl,lamp,false);
++  lamp=Frame(RpClumpGetFrame(cl),"spotlights");Roof(false);
+   Visible(cl,Frame(RpClumpGetFrame(cl),"plutboxdummy"),false);
+   if(!door.f||!ramp.f||!rampRoot.f)return false;
+   if(!geometry.Bind(v->GetColModel()))return false;
+@@ -748,7 +777,7 @@
+    }
+   }
+   fx.Update(van,driver&&focused,latch.open,smoke,CVector(0,Sill,-.15f*VanScale),[&](){auto a=ValueVanFx::DonorRoofLamps();for(auto &v:a)v.x*=VanDimensions::Width;return a;}(),steamCar.Get());
+-  if(showLamp!=fx.LightsOn()){showLamp=fx.LightsOn();Visible(cl,lamp,showLamp);}
++  if(showLamp!=fx.LightsOn()){showLamp=fx.LightsOn();Roof(showLamp);}
+  }
+ } van;
+ // Host PreInput has already sampled all package gestures before any Update.
