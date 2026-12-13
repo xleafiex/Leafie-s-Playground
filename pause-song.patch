@@ -1,0 +1,121 @@
+--- a/src/core/Frontend.cpp
++++ b/src/core/Frontend.cpp
+@@ -4,6 +4,7 @@
+ #include "common.h"
+ #include "MusicManager.h"
+ #include "PlaygroundPaths.h"
++#include "PauseSong.h"
+ #ifdef LEAF_OPEN_WORLD
+ #include "LeafCursor.h"
+ #include "PlaygroundEscape.h"
+@@ -3694,6 +3695,8 @@
+ 	    CPad::GetPad(0)->GetEscapeJustDown() && !m_bShutDownFrontEndRequested && !m_bStartUpFrontEndRequested)
+ 		return;
+ 	SwitchMenuOnAndOff();
++	PauseSong::music.update(m_bMenuActive && !m_bGameNotLoaded && !m_OnlySaveMenu &&
++	    m_nCurrScreen != MENUPAGE_OUTRO && !m_bWantToRestart && !m_bShutDownFrontEndRequested, m_PrefsMusicVolume);
+ }
+ 
+ #ifdef MAP_ENHANCEMENTS
+@@ -5891,6 +5894,7 @@
+ void
+ CMenuManager::UnloadTextures()
+ {
++	PauseSong::music.stop();
+ #ifdef LEAF_OPEN_WORLD
+     playgroundLeafCursor.Delete();
+ #endif
+@@ -5953,6 +5957,7 @@
+ void
+ CMenuManager::DrawQuitGameScreen(void)
+ {
++	PauseSong::music.stop();
+ 	static int32 exitSignalTimer = 0;
+ 
+ #ifdef FIX_BUGS
+--- /dev/null
++++ b/src/core/PauseSong.h
+@@ -0,0 +1,83 @@
++#pragma once
++#if defined(LEAF_OPEN_WORLD) && defined(AUDIO_OAL) && defined(AUDIO_OAL_USE_MPG123)
++#include <AL/al.h>
++#include <AL/alc.h>
++#include <mpg123.h>
++
++// Borrow the engine context, never its stream slots or global decoder lifecycle.
++namespace PauseSong {
++struct Player {
++    ALCcontext *owner = nullptr;
++    ALuint source = 0, buffers[4] = {};
++    mpg123_handle *decoder = nullptr;
++    long rate = 0;
++    int channels = 0;
++    bool tried = false;
++
++    void stop() {
++        if (owner && owner == alcGetCurrentContext()) {
++            if (source) { alSourceStop(source); alDeleteSources(1, &source); }
++            if (buffers[0]) alDeleteBuffers(4, buffers);
++        }
++        if (decoder) mpg123_delete(decoder);
++        *this = Player{};
++    }
++    bool fill(ALuint buffer) {
++        unsigned char pcm[32768];
++        size_t n = 0;
++        for (int i = 0; i < 2; ++i) {
++            int result = mpg123_read(decoder, pcm, sizeof(pcm), &n);
++            if (result != MPG123_OK && result != MPG123_DONE) return false;
++            if (n) {
++                alBufferData(buffer, channels == 1 ? AL_FORMAT_MONO16 : AL_FORMAT_STEREO16,
++                             pcm, (ALsizei)n, (ALsizei)rate);
++                alSourceQueueBuffers(source, 1, &buffer);
++                return true;
++            }
++            if (mpg123_seek(decoder, 0, SEEK_SET) < 0) return false;
++        }
++        return false;
++    }
++    bool start(const std::string &file) {
++        decoder = mpg123_new(nullptr, nullptr);
++        int encoding = 0;
++        if (!decoder || mpg123_open(decoder, file.c_str()) != MPG123_OK ||
++            mpg123_getformat(decoder, &rate, &channels, &encoding) != MPG123_OK ||
++            (channels != 1 && channels != 2) || encoding != MPG123_ENC_SIGNED_16)
++            return false;
++        owner = alcGetCurrentContext();
++        alGenSources(1, &source);
++        if (!source) return false;
++        alSourcei(source, AL_SOURCE_RELATIVE, AL_TRUE);
++        alSourcef(source, AL_ROLLOFF_FACTOR, 0.0f);
++        alGenBuffers(4, buffers);
++        for (auto buffer : buffers) if (!buffer || !fill(buffer)) return false;
++        return true;
++    }
++    void update(bool paused, int volume) {
++        if (!paused || volume <= 0 || (owner && owner != alcGetCurrentContext())) {
++            if (tried) stop();
++            return;
++        }
++        if (!tried && alcGetCurrentContext()) {
++            if (!start(PlaygroundPaths::EngineDirectory() + "/pause/Imagine.mp3")) stop();
++            tried = true;
++        }
++        if (!source) return;
++        alSourcef(source, AL_GAIN, 0.10f * (volume > 65 ? 65 : volume) / 65.f);
++        ALint pending = 0, state = 0;
++        alGetSourcei(source, AL_BUFFERS_PROCESSED, &pending);
++        while (pending-- > 0) {
++            ALuint b = 0;
++            alSourceUnqueueBuffers(source, 1, &b);
++            if (!b || !fill(b)) { stop(); tried = true; return; }
++        }
++        alGetSourcei(source, AL_SOURCE_STATE, &state);
++        if (state != AL_PLAYING) alSourcePlay(source);
++    }
++};
++static Player music;
++}
++#else
++namespace PauseSong { static struct {void update(bool, int) {} void stop() {}} music; }
++#endif

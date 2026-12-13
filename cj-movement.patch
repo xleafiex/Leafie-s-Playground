@@ -1,0 +1,89 @@
+--- a/src/animation/AnimManager.h
++++ b/src/animation/AnimManager.h
+@@ -88,6 +88,7 @@
+ #define SA_CROSSING_ENUM(symbol, name, clip) ASSOCGRP_SA_CROSS_##symbol,
+ 	SA_PED_CROSSING_GROUPS(SA_CROSSING_ENUM)
+ #undef SA_CROSSING_ENUM
++	ASSOCGRP_CJ_UNARMED,
+ 	NUM_ANIM_ASSOC_GROUPS
+ };
+ 
+--- a/src/animation/AnimManager.cpp
++++ b/src/animation/AnimManager.cpp
+@@ -1,4 +1,5 @@
+ #include "common.h"
++#include "PlaygroundPaths.h"
+ 
+ #include "General.h"
+ #include "RwHelper.h"
+@@ -695,6 +696,7 @@
+ char const* aLanceAnimations[] = {
+ 	"lance",
+ };
++static char const *aCjUnarmed[] = { "cj_walk_player", "cj_run_player", "cj_sprint_civi", "cj_idle_stance", "cj_walk_start" };
+ char const* aPlayerAnimations[] = {
+ 	"walk_player",
+ 	"run_player",
+@@ -1076,6 +1078,7 @@
+ 	{ name, "sa_peds", MI_COP, awc(aSaCrossing##symbol), aStdAnimDescs },
+ 	SA_PED_CROSSING_GROUPS(SA_CROSSING_DEFINITION)
+ #undef SA_CROSSING_DEFINITION
++	{ "cj_unarmed", "lp_cj", MI_COP, awc(aCjUnarmed), aStdAnimDescs },
+ };
+ #undef awc
+ 
+@@ -1364,6 +1367,25 @@
+ CAnimManager::LoadAnimFiles(void)
+ {
+ 	LoadAnimFile("ANIM\\PED.IFP");
++	// Optional local bank. Keep the stock player group when absent or damaged.
++	if(ms_numAnimBlocks < NUMANIMBLOCKS && ms_numAnimations <= NUMANIMATIONS-5){
++		if(FILE *f = fopen((PlaygroundPaths::GameDirectory()+"/data/cj/cjmove.ifp").c_str(), "rb")){
++			static uint8 data[68432];
++			bool valid = fread(data,1,sizeof(data),f)==sizeof(data) && fgetc(f)==EOF;
++			fclose(f);
++			uint32 hash = 2166136261u;
++			for(uint8 b : data) hash = (hash ^ b) * 16777619u;
++			if(valid && hash == 0xc3bcb45fu){
++				RwMemory mem;
++				mem.start = data;
++				mem.length = sizeof(data);
++				if(RwStream *stream = RwStreamOpen(rwSTREAMMEMORY, rwSTREAMREAD, &mem)){
++					LoadAnimFile(stream, true);
++					RwStreamClose(stream, nil);
++				}
++			}
++		}
++	}
+ 	ms_aAnimAssocGroups = new CAnimBlendAssocGroup[NUM_ANIM_ASSOC_GROUPS];
+ 	CreateAnimAssocGroups();
+ }
+--- a/src/peds/PlayerPed.cpp
++++ b/src/peds/PlayerPed.cpp
+@@ -1,4 +1,6 @@
+ #include "common.h"
++#include "ModelInfo.h"
++namespace CJCloset { bool IsLook(const char *); }
+ #include "LeafMods.h"
+ 
+ #include "RwHelper.h"
+@@ -1220,6 +1222,19 @@
+ 		}
+ 	}
+ 
++	// Only CJ's ordinary, unarmed locomotion. Preserve strafing, action
++	// overlays, vehicle states and every other player's movement selection.
++	if(groupToSet == ASSOCGRP_PLAYER && !InVehicle() &&
++	   GetWeapon()->m_eWeaponType == WEAPONTYPE_UNARMED &&
++	   CAnimManager::GetAnimAssociation(ASSOCGRP_CJ_UNARMED, ANIM_STD_IDLE)){
++		const auto model = CModelInfo::GetModelInfo(GetModelIndex());
++		const char *key = model ? model->GetModelName() : nil;
++		if(key && (!strcmp(key, "lpcj") || CJCloset::IsLook(key) ||
++		   (strlen(key)==7 && !strncmp(key,"lpcj0",5) &&
++		    key[5]>='0' && key[5]<='5' && key[6]>='0' && key[6]<='9' &&
++		    strcmp(key,"lpcj000")>0 && strcmp(key,"lpcj053")<=0)))
++			groupToSet = ASSOCGRP_CJ_UNARMED;
++	}
+ 	if (m_animGroup != groupToSet) {
+ 		m_animGroup = groupToSet;
+ 		ReApplyMoveAnims();

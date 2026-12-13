@@ -41,3 +41,8 @@
 !/leaf-cursor.patch
 !/escape-menu.patch
 !/jvc-camera-dock.patch
+!/cj-movement.patch
+!/convert_cj.py
+!/pause-song.patch
+!/Install-PauseSong.ps1
+!/LOCAL-EXTRAS.md
