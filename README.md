@@ -393,3 +393,14 @@ The hook sits across both hands and uses the base game's katana attack
 animation. The mount interactions, weapon inventory, and hit behavior
 are unchanged. The hoverboard's melee helper keeps its previous
 default motion; the hook opts into the katana motion.
+
+
+### Carriage wheel bands
+
+Apply carriage-wheel-bands.patch after carriage-driving.patch in a
+full compatible source checkout with the existing stainless and
+native D3D11 effect headers. The patch rebuilds just the outer wheel
+bands at the original dimensions, with separate spokes and hubs.
+The shared DeLorean stainless shading does not require a car instance.
+Both wagons also render the bands with a matte fallback. No original
+textures or meshes are included in the patch.

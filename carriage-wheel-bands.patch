@@ -1,0 +1,160 @@
+diff --git a/leaf-modules/wagons/Wagons.cpp b/leaf-modules/wagons/Wagons.cpp
+--- a/leaf-modules/wagons/Wagons.cpp
++++ b/leaf-modules/wagons/Wagons.cpp
+@@ -40,6 +40,7 @@
+ #include "WagonDrive.h"
+ #include "WagonSpawn.h"
+ #include "WagonClearance.h"
++#include "WagonSteel.h"
+ 
+ namespace {
+ using namespace GunHorse;
+@@ -160,7 +161,8 @@
+         if(!profile.Initialise(skin.bones,data,variant==1))return SpawnFail("Stagecoach physics data failed validation.");
+         GunHorse::TeamSpeedProfile(count,teamVariants,profile.topSpeed,profile.spurSpeed);
+         if(!clearance.Initialise(skin))return SpawnFail("Wagon visible body bounds are invalid.");
+-        if(!render.Create(skin,assetDirectory))return SpawnFail("Stagecoach model could not be created.");
++        WagonSteel::Prepare(skin,data);
++        if(!render.Create(skin,assetDirectory,WagonSteel::Texture))return SpawnFail("Stagecoach model could not be created.");
+         // Bounds of the original cabin/body part, excluding the long tow pole.
+         const auto root=std::find_if(data.collision.begin(),data.collision.end(),[](const auto &part){return part.joint==0;});
+         if(root==data.collision.end()||root->vertices.empty())return SpawnFail("Stagecoach body bounds are invalid.");
+@@ -359,10 +361,10 @@
+         if(!skin.Load(Read(assetDirectory+"/"+id+".skin"))||!data.Load(Read(assetDirectory+"/"+id+".data")))return false;}
+     ready=true;host->log("Gun wagon prototype loaded: original bodies, horse teams and seated driver. Mount choreography, dynamics and gameplay validation pending.");return true;
+ }
+-void Shutdown(){ready=false;Release();wagons.clear();driverBank={};host=nullptr;}
++void Shutdown(){ready=false;Release();wagons.clear();WagonSteel::Close();driverBank={};host=nullptr;}
+ bool Render(uint32 stage){if(!ready||stage!=LEAF_WORLD_END)return false;auto ped=FindPlayerPed();
+     for(auto &w:wagons)if(w->proxy&&ped&&ped->m_area==w->area&&w->proxy->GetIsOnScreen()){
+-        w->render.Draw();auto anchor=w->movement.wagon;anchor.position=anchor.position+Rotate(anchor.rotation,w->profile.tbar);
++        w->render.Draw(1.f,WagonSteel::Render);auto anchor=w->movement.wagon;anchor.position=anchor.position+Rotate(anchor.rotation,w->profile.tbar);
+         bool alive[6]={};auto api=Team();for(size_t i=0;i<w->movement.horses.size();++i)alive[i]=api&&api->entity(w->team[i]);
+         LeadMesh mesh;if(TeamTraces(mesh,anchor,w->movement.horses,alive))DrawHarness(mesh);
+         if(w.get()==driving&&driverPose.size()==driverRig.size()&&w->movement.horses.size()>=2){
+diff --git a/leaf-modules/wagons/WagonSteel.h b/leaf-modules/wagons/WagonSteel.h
+new file mode 100644
+--- /dev/null
++++ b/leaf-modules/wagons/WagonSteel.h
+@@ -0,0 +1,121 @@
++#pragma once
++#ifdef RW_D3D11
++#include "../NativeEffectD11.h"
++#include "../delorean/StainlessSteelD11.h"
++#endif
++namespace WagonSteel {
++using namespace GunHorse;
++inline int Band(const Part &p){
++ if(p.texture!="wagon_brushed"&&p.texture!="stage_09b34342"&&p.texture!="open_05ea5dcd")return 0;
++ if(p.vertices.empty())return 0;
++ int j=p.vertices.front().joints[0];
++ if(j<1||j>4)return 0;
++ for(const auto &v:p.vertices)for(unsigned k=0;k<4;++k)
++  if(v.weights[k]>.001f&&v.joints[k]!=j)return 0;
++ return j;
++}
++// Use an opaque strip with fine longitudinal brush variation in place of the worn donor paint.
++inline rw::Image *Texture(const std::string &path){
++ if(path.substr(path.find_last_of('/')+1)!="wagon_brushed.tga")return RenderModel::ReadTexture(path);
++ auto image=rw::Image::create(32,32,32);if(!image)return nullptr;
++ image->allocate();if(!image->pixels){image->destroy();return nullptr;}
++ for(int y=0;y<32;y++)for(int x=0;x<32;x++){
++  auto px=image->pixels+y*image->stride+x*4;
++  unsigned grain=(y*173u ^ y*13u ^ (x/8))&15u;
++  px[0]=px[1]=px[2]=232+grain;px[3]=255;
++ }
++ return image;
++}
++// Rebuild only the single-joint tread material. Never edit the face, spokes, or physics mesh.
++inline bool Prepare(GunWagon::Skin &s,const GunWagon::Data &d){
++ if(s.bones.size()<5)return false;
++ unsigned mask=0;
++ float lo[5]={},hi[5]={};
++ for(const auto &p:s.parts){
++  int j=Band(p);if(!j)continue;
++  mask|=1u<<j;
++  for(auto &v:p.vertices){
++   float x=v.position.x-s.bones[j].bind.position.x;
++   lo[j]=std::min(lo[j],x);hi[j]=std::max(hi[j],x);
++  }
++ }
++ for(int j=1;j<=4;j++)if(hi[j]-lo[j]<.05f||hi[j]-lo[j]>.25f)return false;
++ if((mask&30)!=30)return false;
++ s.parts.erase(std::remove_if(s.parts.begin(),s.parts.end(),[](const Part &p){return Band(p)!=0;}),s.parts.end());
++ for(unsigned j=1;j<=4;++j){
++  auto center=s.bones[j].bind.position;
++  const float r=d.radii[j-1], w=.5f*(hi[j]-lo[j]);
++  center.x+=.5f*(hi[j]+lo[j]);
++  const float t=.023f,b=.004f;
++  const float profile[8][2]={{w-b,0},{-w+b,0},{-w,-b},{-w,-t+b},{-w+b,-t},{w-b,-t},{w,-t+b},{w,-b}};
++  Part part;part.texture="wagon_brushed";
++  constexpr unsigned count=64;
++  for(unsigned n=0;n<8;++n){
++   auto a=profile[n],c=profile[(n+1)%8];
++   float dx=c[0]-a[0],dr=c[1]-a[1],len=sqrtf(dx*dx+dr*dr);
++   for(unsigned k=0;k<=count;++k){
++    float angle=6.28318530718f*k/count,y=cosf(angle),z=sinf(angle);
++    auto idx=uint32_t(part.vertices.size());
++    for(auto p:{a,c}){
++     Vertex v{};v.position={center.x+p[0],center.y+(r+p[1])*y,center.z+(r+p[1])*z};
++     v.normal={dr/len,-dx*y/len,-dx*z/len};v.uv[0]=float(k)*8/count;v.uv[1]=.5f+.5f*p[0]/w;
++     for(auto &col:v.color)col=255;
++     v.joints[0]=uint8_t(j);v.weights[0]=1;part.vertices.push_back(v);
++    }
++    if(k<count)part.indices.insert(part.indices.end(),{idx,idx+1,idx+2,idx+2,idx+1,idx+3});
++   }
++  }
++  s.parts.push_back(std::move(part));
++ }
++ return true;
++}
++#ifdef RW_D3D11
++static rw::d3d11::ObjPipeline *pipe;
++static LeafD11::Effect *effect;
++static bool attempted;
++static void Draw(rw::Atomic *a,rw::d3d11::InstanceDataHeader *h){
++ using namespace rw;
++ auto *cam=engine->currentCamera;
++ auto *ctx=d3d::d3d11Globals.context;
++ if(!cam||!ctx||!effect||h->numMeshes!=1){d3d11::defaultRenderCB_Shader(a,h);return;}
++ auto &count=h->inst[0].numIndex;
++ auto saved=count;count=0;d3d11::defaultRenderCB_Shader(a,h);count=saved;
++ struct Params {RawMatrix view;float fog[4],planes[4],settings[4],reentry[4];} p{};
++ p.view=cam->devView;
++ auto color=GetRenderState(FOGCOLOR);
++ for(int i=0;i<3;++i)p.fog[i]=float((color>>(16-i*8))&255)/255.f;
++ p.planes[0]=cam->farPlane;p.planes[1]=cam->fogPlane;p.planes[2]=GetRenderState(FOGENABLE)?1.f:0.f;
++ p.settings[3]=1.f;
++ ID3D11Buffer *scene=nullptr,*old=nullptr;
++ ctx->VSGetConstantBuffers(1,1,&scene);ctx->PSGetConstantBuffers(1,1,&old);
++ ctx->PSSetConstantBuffers(1,1,&scene);
++ ID3D11ShaderResourceView *views[2]={},*blank[2]={};
++ ctx->PSGetShaderResources(8,2,views);ctx->PSSetShaderResources(8,2,blank);
++ bool ok=effect->drawAtomic(a,h,&p);
++ ctx->PSSetShaderResources(8,2,views);for(auto &v:views)LeafD11::Release(v);
++ ctx->PSSetConstantBuffers(1,1,&old);LeafD11::Release(old);LeafD11::Release(scene);
++ if(!ok)d3d11::defaultRenderCB_Shader(a,h);
++}
++#endif
++static bool Render(size_t,const Part &part,rw::Atomic *a,const rw::Matrix&,float,void*){
++#ifdef RW_D3D11
++ if(part.texture!="wagon_brushed"||!Band(part))return false;
++ if(!attempted){
++  attempted=true;effect=new LeafD11::Effect;
++  if(!effect->open(stainlessSteelD11Source,"Wagon bands",128)){delete effect;effect=nullptr;return false;}
++  pipe=rw::d3d11::ObjPipeline::create();
++  if(pipe){pipe->instanceCB=rw::d3d11::defaultInstanceCB;pipe->uninstanceCB=rw::d3d11::defaultUninstanceCB;pipe->renderCB=Draw;}
++ }
++ if(!pipe)return false;
++ auto original=a->pipeline;a->pipeline=pipe;a->render();a->pipeline=original;return true;
++#else
++ return false;
++#endif
++}
++static void Close(){
++#ifdef RW_D3D11
++ if(pipe)pipe->destroy();
++ pipe=nullptr;delete effect;effect=nullptr;attempted=false;
++#endif
++}
++}
