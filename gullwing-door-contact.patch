@@ -1,0 +1,97 @@
+--- a/src/core/MovingDoors.h
++++ b/src/core/MovingDoors.h
+@@ -35,13 +35,14 @@
+  CAutomobile *car;
+  const Part &part;
+  RwFrame *root,*node;
+- bool special;
++ bool special,gullwing;
+  Panel(CAutomobile *c,const Part&p):car(c),part(p),root(RpClumpGetFrame(c->GetClump())),
+- node(c->m_aCarNodes[p.component]),special(false){
++ node(c->m_aCarNodes[p.component]),special(false),gullwing(false){
+   // These authored meshes move independently of the stock door dummy.
+   if(p.door>DOOR_FRONT_RIGHT)return;
+   bool left=p.door==DOOR_FRONT_LEFT;
+   RwFrame *custom=Named(root,left?"fxdoorlf_":"fxdoorrf_");
++  gullwing=custom!=nil;
+   if(!custom)custom=Named(root,left?"doorldummy":"doorrdummy");
+   if(custom){node=custom;special=true;}
+  }
+@@ -133,7 +134,7 @@
+    const int ref=CPools::GetVehicleRef(c);const float a=door.GetAngleOpenRatio();
+    if(motion.ref!=ref||motion.frame+1!=frame||Abs(motion.angle-a)>.0001f)motion.speed=0.f;
+    Panel panel(c,part);
+-   const bool controlled=panel.special || c->bIsBus || door.m_nAxis!=2 ||
++   const bool controlled=(!panel.gullwing && (panel.special || door.m_nAxis!=2)) || c->bIsBus ||
+     ((c->m_nGettingInFlags|c->m_nGettingOutFlags)&part.flag);
+    const CVector pivot=panel.Pose(panel.node).GetPosition();
+    bool held=false;
+@@ -147,25 +148,66 @@
+     // Native ped body spheres. Measure the nearest surface before advancing;
+     // clip only inward horizontal velocity, never teleport or modify ground Z.
+     float best=1.f;CVector normal,point;
++    // A gullwing has its own horizontal hinge. Determine which side of
++    // the actual skin the ped is touching before projecting to the ground.
++    float nearest=1.f,up=0.f,reach=0.f,above=0.f;
++    // Test a vertical sole contact against the current articulated mesh.
++    // A side/underside overlap cannot generate a supporting contact.
++    const CVector feet=ped->GetPosition()-CVector(0,0,FEET_OFFSET);
++    float floorZ=-1.e10f;
+     auto face=[&](const CVector &a,const CVector&b,const CVector&d){
+      if(CrossProduct(b-a,d-a).MagnitudeSqr()<1.e-11f)return;
++     if(panel.gullwing && ped->IsPlayer()){
++      const auto u=b-a,v=d-a,r=feet-a;
++      const float det=u.x*v.y-u.y*v.x;
++      if(Abs(det)>1.e-8f){
++       const float x=(r.x*v.y-r.y*v.x)/det,y=(u.x*r.y-u.y*r.x)/det;
++       if(x>=0.f && y>=0.f && x+y<=1.f)
++        floorZ=Max(floorZ,a.z+x*u.z+y*v.z);
++      }
++     }
+      for(int s=0;s<model->numSpheres;++s){
+       const auto &sp=model->spheres[s];
+       const auto ctr=ped->GetMatrix()*sp.center,q=Closest(ctr,a,b,d),diff=ctr-q;
+       float len=diff.Magnitude(),gap=len-sp.radius;
++      if(panel.gullwing && len>.0001f && gap<nearest){
++       nearest=gap;up=diff.z/len;
++       reach=Abs(DotProduct(q-pivot,c->GetRight()));
++       above=ped->GetPosition().z-q.z;
++      }
+       if(!(len>.0001f && gap<best && diff.MagnitudeSqr2D()>len*len*.09f))continue;
+       best=gap;point=q;normal=CVector(diff.x,diff.y,0);normal.Normalise();
+      }
+     };
+     panel.Faces(face);
++    if(panel.gullwing){
++     const float down=c->m_vecMoveSpeed.z-ped->m_vecMoveSpeed.z;
++     const float gap=feet.z-floorZ;
++     if(!controlled && c->GetUp().z>.6f && gap>=-.065f &&
++        gap<=Max(0.f,down*dt)+.025f && down>=-.002f &&
++        Abs(DotProduct(feet-pivot,c->GetRight()))>.14f){
++      // Keep the sole above the panel while weight drives its own hinge.
++      // When the skin swings clear, ordinary gravity resumes immediately.
++      ped->m_vecMoveSpeed.z=Max(ped->m_vecMoveSpeed.z,c->m_vecMoveSpeed.z+(.005f-gap)/dt);
++      motion.speed=Max(motion.speed,clamp(down*Min(reach,1.f),.023f,.05f));
++      continue;
++     }
++     if(nearest<.095f && above<0.f)held=true;
++     if(best<.005f && ped->IsPlayer() && !controlled){
++      const float outward=DotProduct(ped->m_vecMoveSpeed-c->m_vecMoveSpeed,normal);
++      const float correction=Min(.045f,(.005f-best)/dt);
++      if(outward<correction)ped->m_vecMoveSpeed+=normal*(correction-outward);
++      continue;
++     }
++    }
+     if(best>=1.f)continue;
+     const auto away=CrossProduct(c->GetUp(),point-pivot)*(door.m_fAngle>0.f?1.f:-1.f);
+     const float arm=DotProduct(normal,away);
+-    if(arm<-.03f&&best<.09f)held=true;
++    if(!panel.gullwing && arm<-.03f&&best<.09f)held=true;
+     const float inward=-DotProduct(ped->m_vecMoveSpeed,normal);
+     if(inward<=0||best>inward*dt+.005f)continue;
+     ped->m_vecMoveSpeed+=normal*(inward-Max(0.f,best-.005f)/dt);
+-    if(!controlled && ped->IsPlayer() && arm>.12f && inward>.002f)
++    if(!panel.gullwing && !controlled && ped->IsPlayer() && arm>.12f && inward>.002f)
+      motion.speed=Max(motion.speed,clamp(inward*(1.1f+Min(arm,1.f)),.023f,.058f));
+    }
+    if(controlled||held||!motion.speed){motion.speed=0;continue;}

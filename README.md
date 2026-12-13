@@ -302,3 +302,14 @@ new output directory and the same local importer helpers. Preserve all
 unrelated era files when deploying. Scripted native checks loaded all
 four textures and rigs and verified their GTA III roster slots and
 absence from the 1998 roster. Street performances were not added.
+
+### DeLorean gullwing contact
+
+`gullwing-door-contact.patch` targets the earlier local MovingDoors
+integration (the matching src/core/MovingDoors.h is required). It keeps
+side pushes from closing the gullwing and keeps the player's feet above
+the articulated panel during a weight-triggered close. Isolated native
+checks on the combined Harwood build verified side contact, dropping
+onto the open door, and closing from a standing start. Forced open-door
+teleports are not supported by this fix. No engine or game assets are
+included.
