@@ -1,0 +1,55 @@
+--- a/leaf-modules/horses/HorseStats.h
++++ b/leaf-modules/horses/HorseStats.h
+@@ -11,7 +11,7 @@
+     const char *name;float baseSpeed,maxSpeed,baseMph,maxMph;float stamina;HorseHandling handling;
+ };
+ constexpr float MountedCruiseSpeed(const HorseStats &stats){return stats.baseSpeed*1.4f;}
+-constexpr float MountedSprintSpeed(const HorseStats &stats){return stats.maxSpeed*1.6f;}
++constexpr float MountedSprintSpeed(const HorseStats &stats){return stats.maxSpeed*1.6f*1.30f;}
+ constexpr HorseStats HorseStatsFor(int variant){
+     switch(variant){
+     case 0:return {"Brown bay Thoroughbred",4,7,32.1f,33.2f,3,HorseHandling::Race};
+--- a/leaf-modules/horses/Horses.cpp
++++ b/leaf-modules/horses/Horses.cpp
+@@ -323,16 +323,6 @@
+         if(assoc->IsPartial()){assoc->callbackType=CAnimBlendAssociation::CB_NONE;assoc->callback=nullptr;assoc->callbackArg=nullptr;assoc->blendDelta=-8;assoc->flags|=ASSOC_DELETEFADEDOUT;}
+     }
+ }
+-bool WeaponReady(CPlayerPed *ped){
+-    if(!ped)return false;
+-    const int slot=CWeaponInfo::GetWeaponInfo(WEAPONTYPE_COLT45)->m_nWeaponSlot;
+-    const auto &weapon=ped->GetWeapon(slot);
+-    const auto type=weapon.m_nAmmoTotal>0&&(weapon.m_eWeaponType==WEAPONTYPE_COLT45||weapon.m_eWeaponType==WEAPONTYPE_PYTHON)?weapon.m_eWeaponType:WEAPONTYPE_COLT45;
+-    const int model=CWeaponInfo::GetWeaponInfo(type)->m_nModelId;
+-    if(model<0||model>=MODELINFOSIZE||!CModelInfo::GetModelInfo(model))return false;
+-    if(!CStreaming::HasModelLoaded(model)){CStreaming::RequestModel(model,STREAMFLAGS_PRIORITY);return false;}
+-    return CModelInfo::GetModelInfo(model)->GetRwObject()!=nullptr;
+-}
+ void CancelApproach(){
+     auto ped=FindPlayerPed();
+     if(pendingMount&&ped&&(ped->m_objective==OBJECTIVE_GOTO_AREA_ON_FOOT||ped->m_objective==OBJECTIVE_RUN_TO_AREA||ped->m_objective==OBJECTIVE_SPRINT_TO_AREA)){
+@@ -398,11 +388,7 @@
+     savedWeapon=ped->m_currentWeapon;
+     retainedWeaponModel=CWeaponInfo::GetWeaponInfo(ped->GetWeapon()->m_eWeaponType)->m_nModelId;
+     if(retainedWeaponModel>=0&&CModelInfo::GetModelInfo(retainedWeaponModel))CModelInfo::GetModelInfo(retainedWeaponModel)->AddRef();else retainedWeaponModel=-1;
+-    if(WeaponReady(ped)){
+-    auto &pistol=ped->GetWeapon(CWeaponInfo::GetWeaponInfo(WEAPONTYPE_COLT45)->m_nWeaponSlot);
+-    if(pistol.m_nAmmoTotal==0||(pistol.m_eWeaponType!=WEAPONTYPE_COLT45&&pistol.m_eWeaponType!=WEAPONTYPE_PYTHON))ped->GiveWeapon(WEAPONTYPE_COLT45,100);
+-    ped->SetCurrentWeapon(ped->GetWeapon(CWeaponInfo::GetWeaponInfo(WEAPONTYPE_COLT45)->m_nWeaponSlot).m_eWeaponType);
+-    }
++    // Mount without granting items or changing the selected slot.
+     if(host)host->log("Horse mount animation started.");
+     ownedHorse=a.identity;handoff.Clear();jumpCharge.Clear();transitionAge=0;mountedAim=false;aimArcAllowed=false;
+     horseCamera.Reset(a.movement.heading);
+@@ -952,11 +938,8 @@
+             Dot(V(ped->GetPosition())-(*found)->movement.position-Vec{0,0,FEET_OFFSET},V(ped->GetPosition())-(*found)->movement.position-Vec{0,0,FEET_OFFSET})>8.f*8.f){
+             CancelApproach();
+         }else if(std::fabs(pendingMount->movement.speed)<=.2f){
+-            // Approach immediately. Equipment streaming must not prevent walking to the saddle.
+-            const bool prepared=WeaponReady(ped);
+             const auto world=pendingMount->WorldPose();const auto local=Rotate(Conjugate(world.rotation),V(ped->GetPosition())-world.position);
+             if(std::fabs(local.x)>=.46f&&std::fabs(local.x)<=1.65f&&std::fabs(local.y)<.95f){
+-                if(!prepared && mountRequestTime>8.f)return;
+                 auto candidate=pendingMount;pendingMount=nullptr;approach.Clear();
+                 ped->ClearObjective();ped->ClearSeek();ped->SetIdle();
+                 if(!BeginMount(*candidate)){
