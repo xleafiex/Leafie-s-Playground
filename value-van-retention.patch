@@ -1,0 +1,79 @@
+--- a/ValueVan.cpp
++++ b/ValueVan.cpp
+@@ -203,7 +203,7 @@
+ struct Van {
+  int ref=-1;RpClump *cl=nil;Component door,ramp,rampRoot,stabiliser,rods,left,right;
+  VanCable::Rig tether; bool cableBound=false;
+- RwFrame *lamp=nil;DynamicMesh geometry;G::Latch latch;LockedCar cargo,steamCar,clearanceCar;ValueVanFx::State fx;
++ RwFrame *lamp=nil;DynamicMesh geometry;G::Latch latch;LockedCar cargo,steamCar,clearanceCar,admitted;ValueVanFx::State fx;
+  bool showLamp=false,smoke=false;float previous=-1.f;
+  float openMain=1.745329252f,openTip=0.f;bool groundSet=false;unsigned lastGroundCheck=0;
+  float targetMain=1.745329252f,targetTip=0.f;
+@@ -464,9 +464,13 @@
+   // RenderBounds falls back to the native box when the clump is missing.
+   return RenderBounds(v);
+  }
+- bool Fit(CAutomobile *van,CVehicle *v){
++ bool Fit(CAutomobile *van,CVehicle *v,bool retained=false){
+   if(!v||!v->GetColModel()||v==van||!ExactlyFourRoadWheels(v)||v->GetStatus()==STATUS_WRECKED||v->pDriver||v->m_nNumPassengers||v->m_area!=van->m_area||!v->bUsesCollision)return false;
+-  return G::Contains(Bay,CargoEnvelope(v),G::LocalPose(Pose(van->GetMatrix()),Pose(v->GetMatrix())),.006f,.027f,.04f,.145f);
++  // Keep a 6 mm entry margin. Only a positively admitted, stationary car
++  // may consume 5 mm of that padding while the door closes. All corners
++  // must still be INSIDE, and the moving door keeps its own obstruction test.
++  const bool held=retained&&admitted.Get()==v&&v->GetMoveSpeed().MagnitudeSqr()<.000004f&&van->GetMoveSpeed().MagnitudeSqr()<.000004f;
++  return G::Contains(Bay,CargoEnvelope(v),G::LocalPose(Pose(van->GetMatrix()),Pose(v->GetMatrix())),held?.001f:.006f,.027f,.04f,.145f);
+  }
+  CVehicle *FindFit(CAutomobile *van){
+   auto *pool=CPools::GetVehiclePool();
+@@ -495,7 +499,7 @@
+     // The road collision proxy is oversized for the time machine and can
+     // falsely stop the last downward motion when the actual body is still clear.
+     const bool departing=to>from&&latch.opening&&from>=EarlyRollOpen&&clearanceCar.Get()==v;
+-    const auto other=G::Oriented(G::LocalPose(body,Pose(v->GetMatrix())),(departing||Fit(van,v))?CargoEnvelope(v):Box(v->GetColModel()->boundingBox));
++    const auto other=G::Oriented(G::LocalPose(body,Pose(v->GetMatrix())),(departing||admitted.Get()==v||Fit(van,v))?CargoEnvelope(v):Box(v->GetColModel()->boundingBox));
+     for(const auto&o:leafs)if(G::Intersects(o,other,.025f)){Animate(van,from);return true;}
+   }
+   auto*ped=FindPlayerPed();
+@@ -507,7 +511,7 @@
+   return false;
+  }
+  void Lock(CAutomobile*van,CVehicle*v){
+-  if(!Fit(van,v)){latch.attached=false;latch.opening=true;Help("Car does not have enough clearance. Ramp reopening.");return;}
++  if(!Fit(van,v,true)){latch.attached=false;latch.opening=true;Help("Car does not have enough clearance. Ramp reopening.");return;}
+   cargo={};cargo.ref=CPools::GetVehicleRef(v);cargo.cl=v->GetClump();
+   cargo.local=G::LocalPose(Pose(van->GetMatrix()),Pose(v->GetMatrix()));
+   cargo.collision=v->bUsesCollision;cargo.gravity=v->bAffectedByGravity;cargo.locked=v->bIsLocked;
+@@ -574,6 +578,10 @@
+        }
+       }
+     }
++    if(latch.opening&&latch.open>.94f){
++     admitted={};
++     if(auto*load=FindFit(van)){admitted.ref=CPools::GetVehicleRef(load);admitted.cl=load->GetClump();}
++    }
+     latch.opening=!latch.opening;
+     if(latch.opening){
+      smoke=IsTimeCar(cargo.Get());
+@@ -592,7 +600,12 @@
+    }
+   }
+   else if(!latch.opening&&latch.open<=0.f)groundSet=false;
+-  latch.candidate=!latch.opening&&!latch.attached&&FindFit(van);
++  if(latch.opening&&latch.open>=1.f)admitted={};
++  if(!latch.opening&&!latch.attached&&admitted.ref>=0&&!Fit(van,admitted.Get(),true)){
++   latch.opening=true;
++   Help("Cargo moved out of clearance. Reopening ramp.");
++  }
++  latch.candidate=!latch.opening&&!latch.attached&&(admitted.ref>=0?admitted.Get():FindFit(van));
+   const float oldMain=openMain,oldTip=openTip;
+   const auto oldMainHinge=mainHinge,oldExtensionHinge=extensionHinge;
+   openMain=G::MoveToward(openMain,targetMain,dt*.45f);
+@@ -620,7 +633,7 @@
+   if(!cableBound){cableBound=true;Visible(cl,rods.f,false);}
+   tether.Tick(van,door.f,latch.open,VanScale);
+   if(event==G::Event::Blocked&&now-blockedAt>1000){Help("Ramp blocked. Move clear of the door.");blockedAt=now;}
+-  if(event==G::Event::Lock)Lock(van,FindFit(van));
++  if(event==G::Event::Lock){Lock(van,admitted.ref>=0?admitted.Get():FindFit(van));if(latch.attached)admitted={};}
+   if(latch.attached)Follow(van);
+   if(event==G::Event::Release)Release(van,true);
+   else if(event==G::Event::None&&latch.attached&&EnoughRoomForEarlyRoll(van,cargo.Get())){

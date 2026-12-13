@@ -1,0 +1,66 @@
+--- a/ValueVan.cpp
++++ b/ValueVan.cpp
+@@ -464,8 +464,35 @@
+   // RenderBounds falls back to the native box when the clump is missing.
+   return RenderBounds(v);
+  }
++ // Use only the tested closed, standard Part I and Part II assemblies.
++ // A shared Deluxo ID, a Fusion unit, or the selected time machine
++ // alone cannot distinguish the railroad car or another instance.
++ bool ValidRear(CVehicle *car){
++  if(!car||!car->GetClump()||car->GetModelIndex()!=MI_DELUXO||
++     car->bUsingSpecialColModel||!IsTimeCar(car)||
++     !GetProcAddress(GetModuleHandleA(nullptr),"LeafSupportsVanCargoRearV2"))return false;
++  auto*c=car->GetColModel();
++  if(!c||c->numSpheres!=19||!c->spheres)return false;
++  const auto&rear=c->spheres[1];
++  if(std::fabs(rear.radius-.43f)>.001f||std::fabs(rear.center.y+2.44536f)>.001f)return false;
++  unsigned bits=0;
++  RpClumpForAllAtomics(car->GetClump(),[](RpAtomic*a,void*arg)->RpAtomic*{
++   auto*f=RpAtomicGetFrame(a);const char*n=f?GetFrameNodeName(f):nil;
++   if(n&&(RpAtomicGetFlags(a)&rpATOMICRENDER)){
++    auto&b=*static_cast<unsigned*>(arg);
++    if(!strcmp(n,"nohookbttf1"))b|=1;
++    if(!strcmp(n,"reactorlidbttf1")||!strcmp(n,"bttf1"))b|=2;
++    if(!strcmp(n,"mrfusion"))b|=4;
++    if(!strcmp(n,"platebttf2"))b|=8;
++    if(!strcmp(n,"bonnetbttf3")||!strcmp(n,"holderbttf1"))b|=16;
++   }
++   return a;
++  },&bits);
++  return bits==3||bits==12;
++ }
+  bool Fit(CAutomobile *van,CVehicle *v,bool retained=false){
+   if(!v||!v->GetColModel()||v==van||!ExactlyFourRoadWheels(v)||v->GetStatus()==STATUS_WRECKED||v->pDriver||v->m_nNumPassengers||v->m_area!=van->m_area||!v->bUsesCollision)return false;
++  if(v->GetModelIndex()==MI_DELUXO&&GetModuleHandleA("bttf_delorean.dll")&&!ValidRear(v))return false;
+   // Keep a 6 mm entry margin. Only a positively admitted, stationary car
+   // may consume 5 mm of that padding while the door closes. All corners
+   // must still be INSIDE, and the moving door keeps its own obstruction test.
+@@ -574,7 +601,7 @@
+        if(car==van||car->m_area!=van->m_area||!car->bUsesCollision)continue;
+        const auto pos=G::ToLocal(body,V(car->GetPosition()));
+        if(std::fabs(pos.x)<1.f&&pos.y>-4.0f&&pos.y<.25f&&pos.z>Bed&&pos.z<1.8f&&!Fit(van,car)){
+-        Help("That car needs more clearance before closing.");return;
++        Help(car->GetModelIndex()==MI_DELUXO&&!ValidRear(car)?"This time car is not compatible with the ramp.":"That car needs more clearance before closing.");return;
+        }
+       }
+     }
+@@ -691,6 +718,18 @@
+  return true;
+ }
+ }
++// Per-call, per-pair rear support plane. No cached clump, geometry
++// or pointer survives a reload, release, or a completed reversal.
++extern "C" __declspec(dllexport) bool LeafVanCargoRearV2(CVehicle *truck,CVehicle *car,float *rear){
++ if(!truck||!car||!rear||truck!=van.Get()||van.admitted.ref<0||
++    car!=van.admitted.Get()||van.latch.attached||!car->bUsesCollision||
++    (van.latch.opening&&van.latch.open>=1.f)||car->m_area!=truck->m_area||
++    car->GetStatus()==STATUS_WRECKED||!car->GetClump())return false;
++
++ if(!van.ValidRear(car))return false;
++ *rear=van.CargoEnvelope(car).low.y;
++ return true;
++}
+ extern "C" __declspec(dllexport) const LeafMod* LeafGetMod(){return &mod;}
+ extern "C" __declspec(dllexport) bool LeafSpawnChoice(int id){return id==0&&Spawn();}
+ extern "C" __declspec(dllexport) bool LeafValueVanCaseTarget(CPed *ped,int requested,int *ref,CVector *outLocal,float *yaw){

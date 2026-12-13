@@ -50,3 +50,8 @@
 !/sports-ball-stability.patch
 !/debug-equipment-menu.patch
 !/fix_doc_hair.py
+!/value-van-dimensions.patch
+!/value-van-instance-fit.patch
+!/value-van-retention.patch
+!/value-van-delorean-fit.patch
+!/value-van-cargo-host.patch

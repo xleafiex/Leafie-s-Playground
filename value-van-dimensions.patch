@@ -1,0 +1,203 @@
+--- a/VanBase.h
++++ b/VanBase.h
+@@ -1,4 +1,5 @@
+ #pragma once
++#include "VanDimensions.h"
+ #include <algorithm>
+ #include <cmath>
+ #include <cstring>
+@@ -24,14 +25,17 @@
+ extern void InitClump(RpClump*);
+ namespace ValueVanBase {
+ inline constexpr int ModelId=22992;
+-inline constexpr float Scale=1.20f;
++inline constexpr float Scale=1.f;
+ inline constexpr const char *Alias="lpgmcvalue";
+ inline CVehicleModelInfo *model=nullptr;
+ inline bool loaded=false;
+ inline void ScaleNodes(RwFrame *f){
+  if(!f)return;
+  auto*m=RwFrameGetMatrix(f);
+- m->pos.x*=Scale;m->pos.y*=Scale;m->pos.z*=Scale;
++ // Wheel dummies are rescaled by the host during rendering. Keep the
++ // wheel mesh offset in the same widened body space as its parent hub.
++ m->pos.x*=VanDimensions::Width;
++ if(VanDimensions::RoadDiameter(GetFrameNodeName(f)))m->pos.x/=VanDimensions::Diameter;
+  RwMatrixUpdate(m);
+  RwFrameForAllChildren(f,[](RwFrame *child,void*)->RwFrame*{ScaleNodes(child);return child;},nil);
+ }
+@@ -44,10 +48,21 @@
+   if(!g)return a;
+   if(done.insert(g).second){
+    auto*m=RpGeometryGetMorphTarget(g,0);auto*v=RpMorphTargetGetVertices(m);if(!v)return a;
+-   RpGeometryLock(g,rpGEOMETRYLOCKVERTICES);
+-   for(int i=0;i<RpGeometryGetNumVertices(g);i++){v[i].x*=Scale;v[i].y*=Scale;v[i].z*=Scale;}
++   const char*name=GetFrameNodeName(RpAtomicGetFrame(a));
++   const float diameter=VanDimensions::RoadDiameter(name);
++   const float radial=diameter>0.f?1.f/diameter:1.f;
++   const float lateral=diameter>0.f?VanDimensions::Width/VanDimensions::Diameter:VanDimensions::Width;
++   auto*n=RpMorphTargetGetVertexNormals(m);
++   RpGeometryLock(g,rpGEOMETRYLOCKVERTICES|(n?rpGEOMETRYLOCKNORMALS:0));
++   for(int i=0;i<RpGeometryGetNumVertices(g);i++){v[i].x*=lateral;v[i].y*=radial;v[i].z*=radial;
++    if(n){
++     auto&q=n[i];q.x/=lateral;q.y/=radial;q.z/=radial;
++     float len=std::sqrt(q.x*q.x+q.y*q.y+q.z*q.z);
++     if(len>.0001f){q.x/=len;q.y/=len;q.z/=len;}
++    }
++   }
+    auto b=*RpMorphTargetGetBoundingSphere(m);
+-   b.center.x*=Scale;b.center.y*=Scale;b.center.z*=Scale;b.radius*=Scale;
++   b.center.x*=lateral;b.center.y*=radial;b.center.z*=radial;b.radius*=(std::max)(lateral,radial);
+    RpMorphTargetSetBoundingSphere(m,&b);RpGeometryUnlock(g);
+   }
+   a->boundingSphere=*RpMorphTargetGetBoundingSphere(RpGeometryGetMorphTarget(g,0));return a;
+@@ -76,12 +91,12 @@
+  const uint16 nSpheres=16;std::memcpy(bytes.data()+72,&nSpheres,2);
+  CFileLoader::LoadCollisionModel(bytes.data()+32,body,const_cast<char*>(Alias));
+  body.boundingBox.min.y=-4.90f;
+- body.boundingBox.min*=Scale;body.boundingBox.max*=Scale;
+- for(int i=0;i<body.numSpheres;i++){body.spheres[i].center*=Scale;body.spheres[i].radius*=Scale;}
+- for(int i=0;i<body.numBoxes;i++){body.boxes[i].min*=Scale;body.boxes[i].max*=Scale;}
++ body.boundingBox.min.x*=VanDimensions::Width;body.boundingBox.max.x*=VanDimensions::Width;
++ for(int i=0;i<body.numSpheres;i++){body.spheres[i].center.x*=VanDimensions::Width;}
++ for(int i=0;i<body.numBoxes;i++){body.boxes[i].min.x*=VanDimensions::Width;body.boxes[i].max.x*=VanDimensions::Width;}
+  int nv=0;
+  for(int i=0;i<body.numTriangles;i++)nv=Max(nv,1+int(std::max({body.triangles[i].a,body.triangles[i].b,body.triangles[i].c})));
+- for(int i=0;i<nv;i++){const auto x=body.vertices[i].Get()*Scale;body.vertices[i].Set(x.x,x.y,x.z);}
++ for(int i=0;i<nv;i++){const auto x=VanDimensions::Widen(body.vertices[i].Get());body.vertices[i].Set(x.x,x.y,x.z);}
+  body.boundingSphere.center=(body.boundingBox.min+body.boundingBox.max)*.5f;
+  body.boundingSphere.radius=(body.boundingBox.max-body.boundingSphere.center).Magnitude()+.01f;
+  return true;
+@@ -102,10 +117,10 @@
+   model->SetModelName(Alias);model->SetTexDictionary(Alias);model->SetColModel(body,true);
+   model->m_vehicleType=VEHICLE_TYPE_CAR;model->m_handlingId=stock->m_handlingId;
+   model->m_vehicleClass=stock->m_vehicleClass;model->m_level=0;model->m_frequency=0;model->m_compRules=0;
+-  model->m_wheelId=-1;model->m_wheelScale=Scale;model->m_animFileIndex=-1;
++  model->m_wheelId=-1;model->m_wheelScale=VanDimensions::Diameter;model->m_animFileIndex=-1;
+   model->m_numColours=1;model->m_colours1[0]=model->m_colours2[0]=1;
+   std::strncpy(model->m_gameName,"GMCVAN",sizeof(model->m_gameName)-1);
+-  model->m_positions[CAR_POS_FRONTSEAT]=CVector(.594f,1.22860f,.36018f)*Scale;
++  model->m_positions[CAR_POS_FRONTSEAT]=VanDimensions::Widen(CVector(.594f,1.22860f,.36018f));
+   model->m_numDoors=2;
+   LeafMods::RegisterPreservedVehicleModel(ModelId,true);
+  }
+--- a/ValueVan.cpp
++++ b/ValueVan.cpp
+@@ -119,7 +119,7 @@
+ constexpr float VanScale=ValueVanBase::Scale;
+ constexpr float EarlyRollOpen=.883f, EarlyCreep=.0074f;
+ constexpr float Sill=-4.669f*VanScale,Floor=-.353f*VanScale,Bed=-.389f*VanScale;
+-G::Box ScaleBox(G::Box b){return {b.low*VanScale,b.high*VanScale};}
++G::Box ScaleBox(G::Box b){return {VanDimensions::Widen(b.low),VanDimensions::Widen(b.high)};}
+ const G::Box Bay=ScaleBox({{-1.117f,-4.49f,-.389f},{1.117f,.44f,1.89f}});
+ // Panels measured from the authentic closed DFF; bounds are in each
+ // component's local axes and travel with its live RenderWare frame.
+@@ -335,7 +335,7 @@
+    ramp.Roll(angle);
+    const auto tip=ramp.In(frame);
+    return std::fabs(tip.axis[1].z)>.46f&&
+-    GapAt(v,tip,ExtensionPanel.low.z,TipTop(main,tip),1.04f*VanScale,gap);
++    GapAt(v,tip,ExtensionPanel.low.z,TipTop(main,tip),1.04f*VanDimensions::Width,gap);
+   };
+   float gap,probe;
+   constexpr float probeAngle=.012f;
+@@ -358,7 +358,7 @@
+    {-.71979f,-.04165f,-2.25694f},{.65726f,-.04165f,-2.25694f}};
+   gap=std::numeric_limits<float>::infinity();bool any=false;
+   for(const auto &p:railTips){
+-   const auto at=v->GetMatrix()*C(G::ToWorld(t,p*VanScale));float z;
++   const auto at=v->GetMatrix()*C(G::ToWorld(t,VanDimensions::Widen(p)));float z;
+    if(!GroundAt(at,z))continue;
+    gap=(std::min)(gap,at.z-z);any=true;
+   }
+@@ -418,7 +418,7 @@
+    rampRoot.Roll(candidate);
+    const auto panel=door.In(frame);
+    float gap;
+-   if(!GapAt(v,panel,MainPanel.high.z,MainTop(panel),1.06f*VanScale,gap)||gap>=.025f){targetMain=candidate;break;}
++   if(!GapAt(v,panel,MainPanel.high.z,MainTop(panel),1.06f*VanDimensions::Width,gap)||gap>=.025f){targetMain=candidate;break;}
+   }
+   rampRoot.Roll(targetMain);
+   const auto m=door.In(frame);const float base=ExtensionAngle(targetMain);
+@@ -428,7 +428,7 @@
+    ramp.Roll(base+trim);const auto t=ramp.In(frame);
+    if(std::fabs(t.axis[1].z)<.65f)continue;
+    float g;
+-   if(!GapAt(v,t,ExtensionPanel.low.z,TipTop(m,t),1.04f*VanScale,g)||g<.012f)continue;
++   if(!GapAt(v,t,ExtensionPanel.low.z,TipTop(m,t),1.04f*VanDimensions::Width,g)||g<.012f)continue;
+    if(g<bestGap){bestGap=g;best=trim;}
+   }
+   if(bestGap<1.f)targetTip=best;
+@@ -450,7 +450,7 @@
+    auto&c=*d[i];if(!c.f)continue;
+    auto p=c.closedRoot;
+    const float ratio=(std::clamp)(std::fabs(v->Doors[i==0?DOOR_FRONT_LEFT:DOOR_FRONT_RIGHT].m_fAngle)/1.256637f,0.f,1.f);
+-   p.at.y-=ratio*VanScale;p.at.x+=(i==0?-.075f:.075f)*ratio*VanScale;
++   p.at.y-=ratio*VanScale;p.at.x+=(i==0?-.075f:.075f)*ratio*VanDimensions::Width;
+    if(auto *par=RwFrameGetParent(c.f)){
+     auto *r=RpClumpGetFrame(cl);
+     const auto parent=par==r?G::Pose{}:LocalFrame(par,r);
+@@ -582,7 +582,7 @@
+      now-lastGroundCheck>650&&van->GetMoveSpeed().MagnitudeSqr()<.000025f){
+    lastGroundCheck=now;
+    const auto p=Panels(van);float gap=0.f;
+-   if(GapAt(van,p[1],ExtensionPanel.low.z,TipTop(p[0],p[1]),1.04f*VanScale,gap)&&(gap>.05f||gap<-.006f)){
++   if(GapAt(van,p[1],ExtensionPanel.low.z,TipTop(p[0],p[1]),1.04f*VanDimensions::Width,gap)&&(gap>.05f||gap<-.006f)){
+     ResolveGround(van);
+    }
+   }
+@@ -642,7 +642,7 @@
+     }
+    }
+   }
+-  fx.Update(van,driver&&focused,latch.open,smoke,CVector(0,Sill,-.15f*VanScale),[&](){auto a=ValueVanFx::DonorRoofLamps();for(auto &v:a)v*=VanScale;return a;}(),steamCar.Get());
++  fx.Update(van,driver&&focused,latch.open,smoke,CVector(0,Sill,-.15f*VanScale),[&](){auto a=ValueVanFx::DonorRoofLamps();for(auto &v:a)v.x*=VanDimensions::Width;return a;}(),steamCar.Get());
+   if(showLamp!=fx.LightsOn()){showLamp=fx.LightsOn();Visible(cl,lamp,showLamp);}
+  }
+ } van;
+@@ -681,7 +681,7 @@
+  const auto local=G::ToLocal(Pose(v->GetMatrix()),V(ped->GetPosition()));
+  // Slightly forward of the sill: accessible from the open ramp, not the driver's door.
+  if(std::fabs(local.x)>2.5f||local.y<-8.0f||local.y>-1.7f||std::fabs(local.z)>2.0f)return false;
+- const G::Pose at{{-.53681f*VanScale,-.11888f*VanScale,-.23120f*VanScale}};
++ const G::Pose at{{-.53681f*VanDimensions::Width,-.11888f*VanScale,-.23120f*VanScale}};
+  const G::Box prop{{-.39f,-.26f,0},{.35f,.29f,.33f}};
+  auto box=G::Oriented(at,prop);
+  auto*pool=CPools::GetVehiclePool();
+--- a/VanCable.h
++++ b/VanCable.h
+@@ -1,4 +1,5 @@
+ #pragma once
++#include "VanDimensions.h"
+ #include <array>
+ #include <cmath>
+ 
+@@ -51,8 +52,8 @@
+   const float stowed=1.f-Blend(open/.12f);
+   for(unsigned i=0;i<2;i++){
+    const float side=i?1.f:-1.f;
+-   const CVector a=body*CVector(side*1.137f*scale,-4.54f*scale,1.875f*scale);
+-   const CVector b=CVector(swing.pos)+CVector(swing.right)*(side*1.177f*scale)+
++   const CVector a=body*CVector(side*1.137f*VanDimensions::Width,-4.54f*scale,1.875f*scale);
++   const CVector b=CVector(swing.pos)+CVector(swing.right)*(side*1.177f*VanDimensions::Width)+
+     CVector(swing.up)*(.095f*scale)+CVector(swing.at)*(1.81f*scale);
+    const auto chord=b-a;
+    const auto guide=body*CVector(-side*.055f*scale,.32f*scale,0.f)-body.GetPosition();
+--- /dev/null
++++ b/VanDimensions.h
+@@ -0,0 +1,15 @@
++#pragma once
++#include <cstring>
++namespace VanDimensions {
++inline constexpr float Width=1.05f;
++inline constexpr float Diameter=1.046f; // donor RF/RB rolling diameter; GTA scales wheel dummies once
++template<typename V> inline V Widen(V p){p.x*=Width;return p;}
++inline float RoadDiameter(const char *name){
++ if(!name)return 0.f;
++ if(!std::strcmp(name,"wheel_lb"))return 1.1042243f;
++ if(!std::strcmp(name,"wheel_lf"))return 1.0977691f;
++ if(!std::strcmp(name,"wheel_rb"))return 1.0455393f;
++ if(!std::strcmp(name,"wheel_rf"))return 1.0465247f;
++ return 0.f;
++}
++}

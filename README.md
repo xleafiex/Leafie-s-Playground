@@ -149,6 +149,8 @@ the sandbox, and remained running through a 12-second observation window.
 Separate source-level checks passed for jetpack flight, hoverboard water
 movement, swimming/ramp behavior, bicycle riding, and train model normalization.
 These results do not establish that every feature works in live gameplay.
+The source kit builds only the three Leaves listed above; the rest came
+from the matching, already installed local Preview.
 
 ### Engine fixes for a compatible local checkout
 
@@ -196,9 +198,11 @@ Neither patch includes engine binaries, donor models, or audio.
   Happiness Island buildings and terrain without making unrelated distant
   models solid. In an isolated native run, teleport worked and the matched
   collision survey gained 65,618 hits with no existing hits lost.
-- `liberty-camera.patch` keeps a deck, awning, or tunnel roof above the
-  player from being treated as the floor. The clearance code passed 1,521
-  offline cases; the in-game camera pass is still pending.
+- `liberty-camera.patch` prevents overhead geometry from lifting the on-foot
+  camera. Native runs checked elevated tracks, awnings, bridges, and a
+  tunnel on foot, then verified the existing chase camera on road segments
+  beneath overhead geometry. The fix is installed in the local Preview.
+  First-person and cinematic cameras were not part of this check.
 - `train-controls.patch` and `train-wheels.patch` fix mapped boarding,
   whistle release, and wheel rotation using the donor tread dimensions.
   A native Rogers run checked boarding and exit, stopped the sustained
@@ -217,8 +221,9 @@ Keep the original textures. The merger preserves the old vertices,
 triangles and pivot bytes and writes to a new file only.
 
 The mesh reproduced byte for byte and passed the isolated San Andreas
-stock-rail rollout, rail coupling, and wagon removal sequence. No stock
-track data changed. The Blender scene and cooked assets are not in Git.
+stock-rail rollout, rail coupling, and wagon removal sequence. The updated
+wagon and ramp feet are installed in the local Preview. No stock track data
+changed. The Blender scene and cooked assets are not in Git.
 
 ### DeLorean cockpit controls
 
@@ -272,16 +277,20 @@ winning roll at midnight, disappearance after the window, no reroll
 after a rewind, and removal in the other era. Novy loaded and spawned;
 natural street selection was not checked in that run.
 
-### JVC video prototype
+### JVC recording and TV playback
 
-`jvc-video.patch` layers onto the TV playback patch and the matching local
-JVC equipment integration. It adds the JVC aim transition, a blue
-viewfinder, and 720p video-only MP4 capture from the game's own render
-target, gated to the foreground game. The isolated native test observed
-the aim animation before first person, recorded 58 actual game frames
-through the writer, and played the resulting clip on the TV. The automated
-fixture used game-local test inputs; physical mouse operation and
-recorded game audio were not verified. No recorded clips are included.
+Apply `jvc-video.patch` after `tv-playback.patch` and the matching local
+JVC equipment integration. The base patch adds the aim transition, a blue
+viewfinder, and 720p MP4 capture from the game's own render target.
+`jvc-game-audio.patch` adds in-game effects audio, not microphone, desktop
+audio, or streamed music and radio. Apply `jvc-camera-dock.patch` after
+those patches for placing the camera on the TV and returning it to hand.
+
+Isolated native runs verified the aim transition, capture with game sound
+effects, TV video and audio playback, docking, and return to hand. They
+used game-local scripted inputs rather than physical mouse operation.
+Recording and playback are installed in the local Preview. No recordings
+or game assets are included here.
 
 ### Value Van rear radio
 
@@ -313,3 +322,24 @@ checks on the combined Harwood build verified side contact, dropping
 onto the open door, and closing from a standing start. Forced open-door
 teleports are not supported by this fix. No engine or game assets are
 included.
+
+### Value Van cargo and ramp
+
+Apply the four Leaf patches in order after the matching release-coast
+Value Van sources and the rear-radio Leaf patch:
+
+1. value-van-dimensions.patch
+2. value-van-instance-fit.patch
+3. value-van-retention.patch
+4. value-van-delorean-fit.patch
+
+Apply value-van-cargo-host.patch separately to the matching engine
+Automobile.cpp with the existing tow support. Rebuild the host and the
+Value Van Leaf together. No DeLorean package change is needed.
+
+The van keeps its original length and height and is widened by 5%.
+Cargo must fit the bay and ramp sweep. Only an accepted Part I or II
+DeLorean paired with this van gets the corrected rear contact geometry;
+ordinary road collision is unchanged. In-game checks covered lock,
+release, obstruction, reversal, and fit rejection. Other DeLorean
+assemblies are not supported for loading by this update.

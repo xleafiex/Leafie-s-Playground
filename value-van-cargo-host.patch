@@ -1,0 +1,54 @@
+--- a/src/vehicles/Automobile.cpp
++++ b/src/vehicles/Automobile.cpp
+@@ -3143,6 +3143,37 @@
+  return Abs(dx)<.36f?dx:0.f;
+ }
+ 
++
++// Keep the road collider completely untouched. Both pair orderings use
++// a transient narrow-phase view; never cache a pointer into a Leaf.
++extern "C" __declspec(dllexport) bool LeafSupportsVanCargoRearV2(){return true;}
++struct VanPairBody {
++ CColModel model;
++ CColSphere spheres[19];
++ ~VanPairBody(){CCollision::RemoveTrianglePlanes(&model);}
++ bool Fit(CEntity* van,CEntity* car,CColModel &road){
++  if(road.numSpheres!=19 || !road.spheres || !car->IsVehicle() || !van->IsVehicle())return false;
++  using Query=bool(*)(CVehicle*,CVehicle*,float*);
++  auto query=(Query)LeafMods::PackageExport("value-van","LeafVanCargoRearV2");
++  float rear=0;
++  if(!query||!query((CVehicle*)van,(CVehicle*)car,&rear)||!(rear< -2.2f&&rear> -2.6f))return false;
++  model.ownsCollisionVolumes=false;
++  model.boundingBox=road.boundingBox;model.boundingSphere=road.boundingSphere;
++  model.level=road.level;
++  model.numBoxes=road.numBoxes;model.boxes=road.boxes;
++  model.numLines=road.numLines;model.lines=road.lines;
++  model.vertices=road.vertices;model.triangles=road.triangles;model.numTriangles=road.numTriangles;
++  model.spheres=spheres;model.numSpheres=road.numSpheres;
++  // Preserve all contact radii, suspension lines, and triangles.
++  // Re-seat only rear overhangs, tangent to the rendered bumper plane.
++  for(int i=0;i<road.numSpheres;i++){
++   spheres[i]=road.spheres[i];
++   if(spheres[i].center.y-spheres[i].radius<rear)
++    spheres[i].center.y=rear+spheres[i].radius;
++  }
++  return true;
++ }
++};
+ int32
+ CAutomobile::ProcessEntityCollision(CEntity *ent, CColPoint *colpoints)
+ {
+@@ -3182,6 +3213,13 @@
+   CMatrix fitted(GetMatrix());
+   fitted.GetPosition()+=GetRight()*lateral;
+   numCollisions=CCollision::ProcessColModels(fitted,*colModel,ent->GetMatrix(),*ent->GetColModel(),colpoints,m_aWheelColPoints,m_aSuspensionSpringRatio);
++ }else if(ent->IsVehicle()&&(GetModelIndex()==22992||ent->GetModelIndex()==22992)){
++  VanPairBody pair;
++  auto *a=colModel,*b=ent->GetColModel();
++  if(GetModelIndex()==22992){
++   if(pair.Fit(this,ent,*b))b=&pair.model;
++  }else if(pair.Fit(ent,this,*a))a=&pair.model;
++  numCollisions=CCollision::ProcessColModels(GetMatrix(),*a,ent->GetMatrix(),*b,colpoints,m_aWheelColPoints,m_aSuspensionSpringRatio);
+  }else numCollisions = CCollision::ProcessColModels(GetMatrix(), *colModel,
+ 		ent->GetMatrix(), *ent->GetColModel(),
+ 		colpoints,

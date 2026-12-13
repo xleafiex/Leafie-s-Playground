@@ -1,0 +1,29 @@
+--- a/ValueVan.cpp
++++ b/ValueVan.cpp
+@@ -459,9 +459,10 @@
+   }
+  }
+  G::Box CargoEnvelope(CVehicle *v){
+-  // The time machine uses an oversized sphere envelope on the road. Test
+-  // its closed visual body when loading, rather than stretching the donor.
+-  return IsTimeCar(v)?RenderBounds(v):Box(v->GetColModel()->boundingBox);
++  // Native road bounds include padding beyond the closed body (Manana,
++  // DMC). Keep real protrusions such as the Blista's two mirrors.
++  // RenderBounds falls back to the native box when the clump is missing.
++  return RenderBounds(v);
+  }
+  bool Fit(CAutomobile *van,CVehicle *v){
+   if(!v||!v->GetColModel()||v==van||!ExactlyFourRoadWheels(v)||v->GetStatus()==STATUS_WRECKED||v->pDriver||v->m_nNumPassengers||v->m_area!=van->m_area||!v->bUsesCollision)return false;
+@@ -477,7 +478,11 @@
+   if(!cv)return false;
+   auto*d=GetModuleHandleA("bttf_delorean.dll");
+   auto fn=d?(bool(*)(const void*))GetProcAddress(d,"LeafValueVanIsTimeMachine"):nil;
+-  return fn&&fn(cv);
++  if(fn)return fn(cv);
++  // Size-only query looks up THIS live car, even when another time car
++  // is selected. Only performed at hatch opening, never in the fit loop.
++  auto probe=d?(size_t(*)(void*,void*,size_t))GetProcAddress(d,"LeafTimeCarSnapshot"):nil;
++  return probe&&probe(cv,nullptr,0)>0;
+  }
+  bool Blocked(CAutomobile *van,float from,float to){
+   auto body=Pose(van->GetMatrix());
