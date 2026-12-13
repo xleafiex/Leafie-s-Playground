@@ -291,3 +291,14 @@ Apply `value-van-radio-host.patch` after the headphone pedestrian patch and
 radio out as it opens, fades on closure, and stays silent when shut.
 An isolated native test passed 122 opening and closing mixer samples
 with muted output. The two source patches preserve native cab-door radio.
+
+### Original PS2 busker models
+
+`stage_buskers.py` extends the staged Harbour/Novy era with the four
+original GTA III PS2 busker models; it does not include them. Use the
+matching local USA PS2 disc image, a local Vice City donor, the staged
+era directory, and the original game-data directory as inputs. Use a
+new output directory and the same local importer helpers. Preserve all
+unrelated era files when deploying. Scripted native checks loaded all
+four textures and rigs and verified their GTA III roster slots and
+absence from the 1998 roster. Street performances were not added.

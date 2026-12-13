@@ -6,7 +6,7 @@ import subprocess
 import sys
 
 ALLOWED = {".gitignore", "README.md", "Setup.cmd", "jetpack.py", "playground.py",
-           "check_source.py", "test_builder.py", "Build.cmd", "build_local.py", "traversal.py", "MODULES.md", "audit_leaves.py", "audio-crash.patch", "menu-navigation.patch", "walkman-controls.patch", "tv-playback.patch", "menu-input.patch", "board-controls.patch", "happiness-collision.patch", "liberty-camera.patch", "train-controls.patch", "train-wheels.patch", "ramp_shoes.py", "merge_ramp_shoes.py", "delorean-cockpit.patch", "walkman-pickup.patch", "iii-headphone-ped.patch", "harbour-spur.patch", "harbour-backup-train.patch", "harwood-pedestrians.patch", "stage_harwood.py", "jvc-video.patch", "value-van-radio-host.patch", "value-van-radio-leaf.patch"}
+           "check_source.py", "test_builder.py", "Build.cmd", "build_local.py", "traversal.py", "MODULES.md", "audit_leaves.py", "audio-crash.patch", "menu-navigation.patch", "walkman-controls.patch", "tv-playback.patch", "menu-input.patch", "board-controls.patch", "happiness-collision.patch", "liberty-camera.patch", "train-controls.patch", "train-wheels.patch", "ramp_shoes.py", "merge_ramp_shoes.py", "delorean-cockpit.patch", "walkman-pickup.patch", "iii-headphone-ped.patch", "harbour-spur.patch", "harbour-backup-train.patch", "harwood-pedestrians.patch", "stage_harwood.py", "jvc-video.patch", "value-van-radio-host.patch", "value-van-radio-leaf.patch", "stage_buskers.py"}
 ROOT = Path(__file__).resolve().parent
 
 
