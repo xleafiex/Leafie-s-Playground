@@ -404,3 +404,14 @@ bands at the original dimensions, with separate spokes and hubs.
 The shared DeLorean stainless shading does not require a car instance.
 Both wagons also render the bands with a matte fallback. No original
 textures or meshes are included in the patch.
+
+
+### Value Van Tab handoff
+
+Apply value-van-seat-transfer.patch after the four cargo and ramp
+Leaf patches, and delorean-case-tab-priority.patch after the hookup
+and grip work in the DeLorean module. Rebuild both Leaves. An active
+case interaction gets Tab priority. The seat swap waits for a fully
+closed or fully open ramp, then switches the chase camera to the
+new vehicle with a direct cut. Native tests used the Part I DeLorean
+and the Manana, and checked cancellation and occupied-cab rejection.

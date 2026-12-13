@@ -1,0 +1,13 @@
+--- a/leaf-modules/delorean/Delorean.cpp
++++ b/leaf-modules/delorean/Delorean.cpp
+@@ -4175,6 +4175,10 @@
+ }
+ }
+ extern "C" __declspec(dllexport) bool LeafPedPose(void *ped,bool apply) {return PlutoniumPedPose(static_cast<CPed*>(ped),apply)||RemotePedPose(static_cast<CPed*>(ped),apply)||HoodPedPose(static_cast<CPed*>(ped),apply)||DriverPedalPose(static_cast<CPed*>(ped),apply);}
++// Sampled by CasePreInput before the package update pass. Read-only, never consume or replay Tab.
++extern "C" __declspec(dllexport) bool LeafCaseOwnsTab(){
++    return plutCase.claimed||plutCase.transferring||plutCase.returning||refueling;
++}
+ extern "C" __declspec(dllexport) void LeafPreInput(){Lightning::Input();CasePreInput();RemotePreInput();if(!RemoteActive()&&!CaseHasHeldItem()&&!plutCase.transferring)HoodPreInput();}
+ extern "C" __declspec(dllexport) bool LeafVehicleControl(void *vehicle){
+     auto car=static_cast<CAutomobile*>(vehicle);

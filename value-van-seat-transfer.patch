@@ -1,0 +1,160 @@
+--- a/ValueVan.cpp
++++ b/ValueVan.cpp
+@@ -25,6 +25,7 @@
+ #include "Hud.h"
+ #include "Font.h"
+ #include "Frontend.h"
++#include "LeafMods.h"
+ #include "GameLogic.h"
+ #include "ValueVanCargo.h"
+ #include "ValueVanFx.h"
+@@ -490,8 +491,38 @@
+   },&bits);
+   return bits==3||bits==12;
+  }
++ int transfer=0,rider=-1;
++ LockedCar seat;
++ void Cancel(){transfer=0;seat={};rider=-1;}
++ bool OwnDriver(CVehicle *v){return transfer==1&&seat.Get()==v&&rider>=0&&v->pDriver==CPools::GetPed(rider)&&v->pDriver==FindPlayerPed();}
++ bool ValidTransfer(CAutomobile *truck,CPlayerPed *p){
++  auto *car=seat.Get();
++  if(!car||!p||CPools::GetPed(rider)!=p||!p->bInVehicle||p->GetPedState()!=PED_DRIVING||p->DyingOrDead()||
++     car->GetStatus()==STATUS_WRECKED||car->m_area!=truck->m_area||truck->GetMoveSpeed().MagnitudeSqr()>.0004f)return false;
++  auto *from=transfer==1?car:truck,*to=transfer==1?truck:car;
++  if(p->m_pMyVehicle!=from||from->pDriver!=p||to->pDriver||to->m_nNumGettingIn||to->m_nGettingInFlags||to->m_nGettingOutFlags||
++     from->m_nGettingOutFlags||!to->CanPedOpenLocks(p))return false;
++  return transfer==1?car->GetMoveSpeed().MagnitudeSqr()<.0004f:car==cargo.Get()&&latch.attached&&!cargo.locked;
++ }
++ bool Begin(CAutomobile *truck,CVehicle *car,CPlayerPed *p,int mode){
++  if(!car)return false;
++  transfer=mode;rider=CPools::GetPedRef(p);seat.ref=CPools::GetVehicleRef(car);seat.cl=car->GetClump();
++  return ValidTransfer(truck,p);
++ }
++ void Swap(CVehicle *from,CVehicle *to,CPlayerPed *p){
++  p->RemoveInCarAnims();
++  from->CleanUpOldReference((CEntity**)&p->m_pMyVehicle);
++  if(p->m_carInObjective)p->m_carInObjective->CleanUpOldReference((CEntity**)&p->m_carInObjective);
++  p->CleanUpOldReference((CEntity**)&from->pDriver);from->RemoveDriver();
++  p->m_pMyVehicle=p->m_carInObjective=to;
++  to->RegisterReference((CEntity**)&p->m_pMyVehicle);to->RegisterReference((CEntity**)&p->m_carInObjective);
++  to->SetDriver(p);to->SetStatus(STATUS_PLAYER);to->bEngineOn=true;
++  p->AddInCarAnims(to,true);p->bChangedSeat=true;p->SetPedPositionInCar();p->RemoveAndAdd();
++  TheCamera.RestoreWithJumpCut();TheCamera.SetCameraDirectlyBehindForFollowPed_CamOnAString();
++ }
++
+  bool Fit(CAutomobile *van,CVehicle *v,bool retained=false){
+-  if(!v||!v->GetColModel()||v==van||!ExactlyFourRoadWheels(v)||v->GetStatus()==STATUS_WRECKED||v->pDriver||v->m_nNumPassengers||v->m_area!=van->m_area||!v->bUsesCollision)return false;
++  if(!v||!v->GetColModel()||v==van||!ExactlyFourRoadWheels(v)||v->GetStatus()==STATUS_WRECKED||(v->pDriver&&!OwnDriver(v))||v->m_nNumPassengers||v->m_area!=van->m_area||!v->bUsesCollision)return false;
+   if(v->GetModelIndex()==MI_DELUXO&&GetModuleHandleA("bttf_delorean.dll")&&!ValidRear(v))return false;
+   // Keep a 6 mm entry margin. Only a positively admitted, stationary car
+   // may consume 5 mm of that padding while the door closes. All corners
+@@ -592,22 +623,40 @@
+   const auto body=Pose(van->GetMatrix());
+   const auto local=G::ToLocal(body,V(p->GetPosition()));
+   bool driver=van->pDriver==p&&FindPlayerVehicle()==van;
+-  if(tab&&focused&&(driver||(!p->bInVehicle&&local.y>-8.5f&&local.y<Sill+.45f&&std::fabs(local.x)<3.2f&&std::fabs(local.z)<2.6f))){
++  bool seated=p->bInVehicle&&p->m_pMyVehicle&&p->m_pMyVehicle!=van&&p->m_pMyVehicle->pDriver==p&&
++    local.y>-4.9f&&local.y<1.3f&&std::fabs(local.x)<1.5f&&std::fabs(local.z)<2.5f;
++  if(transfer&&!ValidTransfer(van,p)){
++   if(transfer==1)latch.opening=true;
++   Cancel();Help("Seat unavailable. Transfer canceled.");
++  }
++  if(tab&&focused&&transfer){
++   if(transfer==1)latch.opening=true;
++   Cancel();tab=false;
++  }
++  if(tab&&focused&&(driver||seated||(!p->bInVehicle&&local.y>-10.f&&local.y<Sill+.45f&&std::fabs(local.x)<3.2f&&std::fabs(local.z)<2.6f))){
+    if(van->GetMoveSpeed().MagnitudeSqr()>.0036f)Help("Stop the Value Van before using the ramp.");
+    else{
++    if(seated){
++     auto *car=p->m_pMyVehicle;
++     if(latch.open<1.f||!latch.opening||!Begin(van,car,p,1)||!Fit(van,car)){
++      Cancel();Help("Stop and align the car inside the open truck.");return;
++     }
++    }else if(driver&&latch.attached&&!latch.opening){
++     if(!Begin(van,cargo.Get(),p,2)){Cancel();Help("Cargo driver seat is unavailable.");return;}
++    }
+     if(latch.opening&&latch.open>.94f){
+       auto*pool=CPools::GetVehiclePool();
+       for(int i=0;i<pool->GetSize();++i)if(auto*car=pool->GetSlot(i)){
+        if(car==van||car->m_area!=van->m_area||!car->bUsesCollision)continue;
+        const auto pos=G::ToLocal(body,V(car->GetPosition()));
+        if(std::fabs(pos.x)<1.f&&pos.y>-4.0f&&pos.y<.25f&&pos.z>Bed&&pos.z<1.8f&&!Fit(van,car)){
+-        Help(car->GetModelIndex()==MI_DELUXO&&!ValidRear(car)?"This time car is not compatible with the ramp.":"That car needs more clearance before closing.");return;
++        Cancel();Help(car->GetModelIndex()==MI_DELUXO&&!ValidRear(car)?"This time car is not compatible with the ramp.":"That car needs more clearance before closing.");return;
+        }
+       }
+     }
+     if(latch.opening&&latch.open>.94f){
+      admitted={};
+-     if(auto*load=FindFit(van)){admitted.ref=CPools::GetVehicleRef(load);admitted.cl=load->GetClump();}
++     if(auto*load=transfer==1?seat.Get():FindFit(van)){admitted.ref=CPools::GetVehicleRef(load);admitted.cl=load->GetClump();}
+     }
+     latch.opening=!latch.opening;
+     if(latch.opening){
+@@ -630,7 +679,7 @@
+   if(latch.opening&&latch.open>=1.f)admitted={};
+   if(!latch.opening&&!latch.attached&&admitted.ref>=0&&!Fit(van,admitted.Get(),true)){
+    latch.opening=true;
+-   Help("Cargo moved out of clearance. Reopening ramp.");
++   Cancel();Help("Cargo moved out of clearance. Reopening ramp.");
+   }
+   latch.candidate=!latch.opening&&!latch.attached&&(admitted.ref>=0?admitted.Get():FindFit(van));
+   const float oldMain=openMain,oldTip=openTip;
+@@ -659,11 +708,22 @@
+   Slides(van);
+   if(!cableBound){cableBound=true;Visible(cl,rods.f,false);}
+   tether.Tick(van,door.f,latch.open,VanScale);
++  if(event==G::Event::Blocked&&transfer==1)Cancel();
+   if(event==G::Event::Blocked&&now-blockedAt>1000){Help("Ramp blocked. Move clear of the door.");blockedAt=now;}
+   if(event==G::Event::Lock){Lock(van,admitted.ref>=0?admitted.Get():FindFit(van));if(latch.attached)admitted={};}
++  if(event==G::Event::Lock&&transfer==1){
++   if(latch.attached&&cargo.Get()==seat.Get()&&latch.open<=0.f)Swap(cargo.Get(),van,p);
++   else latch.opening=true;
++   Cancel();
++  }
+   if(latch.attached)Follow(van);
+-  if(event==G::Event::Release)Release(van,true);
+-  else if(event==G::Event::None&&latch.attached&&EnoughRoomForEarlyRoll(van,cargo.Get())){
++  if(event==G::Event::Release){
++   auto *car=cargo.Get();bool change=transfer==2&&car&&seat.Get()==car;
++   Release(van,!change);
++   if(change)Swap(van,car,p);
++   Cancel();
++  }
++  else if(event==G::Event::None&&latch.attached&&!transfer&&EnoughRoomForEarlyRoll(van,cargo.Get())){
+    clearanceCar=cargo;
+    Release(van,true);
+   }
+@@ -691,13 +751,21 @@
+   if(showLamp!=fx.LightsOn()){showLamp=fx.LightsOn();Visible(cl,lamp,showLamp);}
+  }
+ } van;
++// Host PreInput has already sampled all package gestures before any Update.
++bool RampPress(bool down,bool enabled){
++ const bool edge=down&&!tabWas;tabWas=down;
++ if(!enabled||!edge)return false;
++ auto *d=GetModuleHandleA("bttf_delorean.dll");
++ auto claim=d?(bool(*)())GetProcAddress(d,"LeafCaseOwnsTab"):nullptr;
++ return !claim||!claim();
++}
+ bool Focus(){DWORD pid=0;GetWindowThreadProcessId(GetForegroundWindow(),&pid);return pid==GetCurrentProcessId()&&!FrontEndMenuManager.m_bMenuActive&&!CTimer::GetIsPaused();}
+ bool Init(const LeafHost*h){host=h;root=h->packageDirectory;
+  if(!DonorAudio::Init(root+"/assets/sounds")||!DonorAudio::Preload(VanAudio::sound))Log("Value Van: ramp audio unavailable.");
+  return true;}
+ void Update(){
+  if(CTimer::GetIsPaused()||FrontEndMenuManager.m_bMenuActive){VanAudio::Tick(van.Get(),true,0,Sill);return;}
+- const bool focus=Focus();const bool down=focus&&(GetAsyncKeyState('T')&0x8000);const bool tab=down&&!tabWas;tabWas=down;
++ const bool focus=Focus();const bool tab=RampPress((GetAsyncKeyState(VK_TAB)&0x8000)!=0,focus&&!LeafMods::SpawnMenuOpen());
+  if(auto*v=van.Get()){
+   if(v->GetStatus()==STATUS_WRECKED){Log("Value Van wrecked; cargo released.");van.Release(v,false);van.tether.Reset();van.geometry.Reset();VanAudio::Stop();van=Van{};return;}
+   van.Tick(v,tab,focus,CTimer::GetTimeInMilliseconds());
+@@ -714,7 +782,7 @@
+  if(!v)return false;
+  if(!van.Bind(v)){van.tether.Reset();van.geometry.Reset();VanAudio::Stop();van=Van{};CWorld::Remove(v);delete v;Help("Value Van ramp or collision model could not bind.");return false;}
+  van.Animate(v,0);van.geometry.Apply(van.Panels(v));van.previous=0;
+- Help("Value Van: T ramp, I roof lights, Tab case at open rear.");Log("GMC Value Van active.");
++ Help("Value Van: Tab ramp / driver transfer, I roof lights.");Log("GMC Value Van active.");
+  return true;
+ }
+ }
