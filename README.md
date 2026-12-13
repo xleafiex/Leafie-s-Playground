@@ -343,3 +343,14 @@ DeLorean paired with this van gets the corrected rear contact geometry;
 ordinary road collision is unchanged. In-game checks covered lock,
 release, obstruction, reversal, and fit rejection. Other DeLorean
 assemblies are not supported for loading by this update.
+
+
+### DeLorean fueling and case transfer
+
+Apply delorean-fueling.patch to a compatible DeLorean module checkout
+after the cockpit integration. It retains the original item and
+button sequence while keeping the canister visible during fueling
+and until the player returns it. The passenger footwell faces the
+case latches toward the seat. Native scripted interaction checks
+covered stowing, retrieving, cancellation, refueling, and returning
+the empty canister. No original meshes or textures are included.

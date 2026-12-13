@@ -1,0 +1,344 @@
+--- a/leaf-modules/delorean/Delorean.cpp
++++ b/leaf-modules/delorean/Delorean.cpp
+@@ -183,6 +183,17 @@
+ bool cranking = false;
+ uint32 refuelStarted = 0;
+ int plutoniumStage=-1;
++int fillVehicle=-1;
++RpClump *fillMesh=nullptr;
++float fillPhase=0.f;
++float FillEase(float start,float end){
++    return PlutoniumCase::Smooth((fillPhase-start)/(end-start));
++}
++CVector CapOffset(){
++    float raised=FillEase(1,2)-FillEase(13,14);
++    float aside=FillEase(2,3)-FillEase(11,13);
++    return CVector(-.312f*aside,-.29f*aside,.105f*raised+.082f*aside);
++}
+ bool refuelControlLocked=false;
+ uint32 nextFusionSteam=0;
+ const uint16 RefuelControlMask=0x8000;
+@@ -1063,10 +1074,10 @@
+     ReleaseRefuelControl();
+     if(!refueling) return;
+     refueling=false;
+-    if(Car() && Car()->m_rwObject) {
++    fillPhase=0.f;
++    if(Car() && Car()->m_rwObject && CPools::GetVehicleRef(Car())==fillVehicle && Car()->GetClump()==fillMesh) {
+         SetRotation("fusionlatch",CVector(0,0,0)); SetRotation("fusion",CVector(0,0,0));
+-        SetRotation("reactorlidbttf1",CVector(0,0,0));
+-        SetLocalPosition("reactorlidbttf1",CVector(0,0,0));
++        Rotate("reactorlidbttf1",CVector(0,0,1),0.f);
+         Variation();
+     }
+ }
+@@ -1076,6 +1087,7 @@
+     if(fuel) { Help("The time machine is already fueled."); return; }
+     if(variant==1 && !HasPlutoniumCanister()) { Help("Open the plutonium case and take a loaded canister first."); return; }
+     if(car->GetMoveSpeed().Magnitude()>=0.02f || CPad::GetPad(0)->ArePlayerControlsDisabled()) return;
++    fillVehicle=CPools::GetVehicleRef(car);fillMesh=car->GetClump();fillPhase=0.f;
+     refueling=true; refuelStarted=CTimer::GetTimeInMilliseconds();
+     nextFusionSteam=refuelStarted; plutoniumStage=-1;
+     CPad::GetPad(0)->SetDisablePlayerControls(RefuelControlMask); refuelControlLocked=true;
+@@ -1089,7 +1101,9 @@
+ void UpdateRefuel() {
+     if(!refueling) return;
+     CAutomobile *car=Car(); CPlayerPed *ped=FindPlayerPed();
+-    if(!car || !ped || ped->m_fHealth<=0 || car->GetStatus()==STATUS_WRECKED || ped->bInVehicle ||
++    if(!car || !ped || CPools::GetVehicleRef(car)!=fillVehicle || car->GetClump()!=fillMesh ||
++       (variant==1 && (!HasPlutoniumCanister()||car->GetMoveSpeed().Magnitude()>=.02f||car->m_area!=ped->m_area)) ||
++       ped->m_fHealth<=0 || car->GetStatus()==STATUS_WRECKED || ped->bInVehicle ||
+        (ped->GetPosition()-car->GetPosition()).Magnitude()>6.0f) { CancelRefuel(); return; }
+     const uint32 now=CTimer::GetTimeInMilliseconds();
+     const double t=(now-refuelStarted)/1000.0;
+@@ -1124,21 +1138,14 @@
+             nextFusionSteam=now+67;
+         }
+     } else {
+-        const bool canVisible=stage>=4 && stage<=10;
+-        if(canVisible) Show({"plutcan","plutcanliquid","plutcaninterior"});
+-        else Hide({"plutcan","plutcanliquid","plutcaninterior"});
+-        if(stage>=4 && stage<=7) Show({"plut"}); else Hide({"plut"});
+-        if(stage>=3 && stage<12) hidden.insert("reactorlidbttf1"); else hidden.erase("reactorlidbttf1");
+-        float lidAngle=stage==0?q*90:stage<15?90:stage==15?(1-q)*90:0;
+-        float lidZ=stage<1?0:stage==1?q*.05f:stage<13?.05f:stage==13?(1-q)*.05f:0;
+-        SetRotation("reactorlidbttf1",CVector(0,0,DEGTORAD(lidAngle)));
+-        SetLocalPosition("reactorlidbttf1",CVector(0,0,lidZ));
+-        float canZ=stage<5?.2f:stage==5?.2f-.21f*q:stage<9?-.01f:stage==9?.2f*q:.2f;
+-        float canAngle=stage<6?90:stage==6?(1-q)*90:0;
+-        for(const char *name:{"plutcan","plutcanliquid","plutcaninterior","plut"}) {
+-            SetLocalPosition(name,CVector(0,0,stage==7 && strcmp(name,"plut")==0?-.01f-.2f*q:canZ));
+-            SetRotation(name,CVector(0,0,DEGTORAD(canAngle)));
+-        }
++        // Use the same carried mesh throughout; no pop to a car-only duplicate.
++        fillPhase=stage+q;
++        Hide({"plutcan","plutcanliquid","plutcaninterior","plut"});
++        hidden.erase("reactorlidbttf1");
++        const float twist=FillEase(0,1)-FillEase(15,16);
++        Rotate("reactorlidbttf1",CVector(0,0,1),90.f*twist);
++        const auto lid=originals.find("reactorlidbttf1");
++        if(lid!=originals.end())SetLocalPosition("reactorlidbttf1",CVector(lid->second.pos)+CapOffset());
+     }
+     if(stage>=closedStage) hidden.insert("pchamberemptylight");
+     if(stage>=closedStage+1) ReleaseRefuelControl();
+@@ -1147,7 +1154,7 @@
+         refueling=false; fuel=true;
+         lowPower=false; startAttempts=0;
+         emptyAudioActive=false;
+-        Variation();Help("Time machine refueled.");Log("Refuel sequence complete");
++        Variation();Help(variant==1?"Fueled. Tap Tab at the open case to return the empty canister.":"Time machine refueled.");Log("Refuel sequence complete");
+     }
+     ApplyVisibility();
+ }
+@@ -2981,6 +2988,7 @@
+     // A subsequent menu spawn then takes the fresh road-mode path.
+     const auto failure=CWorld::Players[CWorld::PlayerInFocus].m_WBState;
+     if(failure==WBSTATE_WASTED || failure==WBSTATE_BUSTED){
++        CancelRefuel();
+         RailWagon::Clear();
+         BoardCargo::Stop(true);
+         if(Car() && (hover || hoverTransition)){
+--- a/leaf-modules/delorean/PlutoniumRuntime.h
++++ b/leaf-modules/delorean/PlutoniumRuntime.h
+@@ -11,7 +11,8 @@
+     CPlayerPed *carrier=nullptr;
+     bool triedAssets=false,tabHeld=false,claimed=false,holdDone=false,sourcePickup=true;
+     bool transferring=false,retrieve=false,moved=false,weaponLock=false,previousWeaponLock=false;
+-    uint32 pressed=0,doorStarted=0,liftStarted=0;
++    uint32 pressed=0,doorStarted=0,liftStarted=0,returnAt=0,boxLift=0;
++    bool returning=false;
+     int component=0,doorMask=0; eDoors door=DOOR_FRONT_RIGHT;
+     float lidAngle=0;
+ } plutCase;
+@@ -157,12 +158,14 @@
+     plutCase.component=right?CAR_DOOR_RF:CAR_DOOR_LF;plutCase.doorMask=right?CAR_DOOR_FLAG_RF:CAR_DOOR_FLAG_LF;
+     if(!CaseDoorValid(car)||!car->Doors[plutCase.door].IsClosed()){Help("Use a closed, intact DeLorean door.");return false;}
+     if(retrieve&&!CaseOnCar(car))return false;
+-    if(!retrieve){const auto footwell=PlutoniumCase::Footwell(right);plutCase.storedLocal=CVector(footwell.x,footwell.y,footwell.z);}
++    if(!retrieve){const auto footwell=PlutoniumCase::Footwell(right);plutCase.storedLocal=CVector(footwell.x,footwell.y-(right?.115f:0.f),footwell.z);}
+     plutCase.transferring=true;plutCase.retrieve=retrieve;plutCase.moved=false;
+     plutCase.transferPose=PlutoniumCase::SampleDoor(0);
+     plutCase.doorStarted=CTimer::GetTimeInMilliseconds();plutCase.carRef=CPools::GetVehicleRef(car);
+     car->m_nGettingInFlags|=plutCase.doorMask;CaseBindCarrier(ped);
+     ped->ClearObjective();ped->SetMoveState(PEDMOVE_STILL);
++    ped->m_fRotationCur=ped->m_fRotationDest=(car->GetRight()*(right?-1.f:1.f)).Heading();
++    ped->SetHeading(ped->m_fRotationCur);
+     return true;
+ }
+ void UpdateCaseDoor(CAutomobile *car,CPed *ped){
+@@ -192,7 +195,8 @@
+ }
+ void CaseTap(CAutomobile *car,CPlayerPed *ped){
+     bool right=false;const bool side=CaseNearSide(car,ped,right);
+-    if(plutCase.inv.selected>=0&&variant==1&&CaseNearReactor(car,ped)){
++    if(plutCase.returning)return;
++    if(plutCase.inv.selected>=0&&plutCase.inv.cores[plutCase.inv.selected]&&variant==1&&CaseNearReactor(car,ped)&&!fuel){
+         BeginRefuel(car);
+         return;
+     }
+@@ -208,7 +212,8 @@
+         BeginCaseDoor(car,ped,true,right);
+     }else if(CaseNearGround(ped)){
+         if(plutCase.inv.selected>=0){
+-            plutCase.inv.Return();CaseBindCarrier(nullptr);Help("Canister returned with its core intact.");
++            plutCase.returning=true;plutCase.returnAt=CTimer::GetTimeInMilliseconds();
++            ped->SetMoveState(PEDMOVE_STILL);
+         }else if(plutCase.inv.open){
+             if(plutCase.lidAngle<.85f)return;
+             if(plutCase.inv.Select()){
+@@ -217,7 +222,7 @@
+             }else Help("All 12 canisters are empty.");
+         }else if(plutCase.inv.Pickup()){
+             plutCase.recoveryValid=false;plutCase.nextRecoveryProbe=0;
+-            CaseBindCarrier(ped);ClearCaseMarker();
++            plutCase.boxLift=CTimer::GetTimeInMilliseconds();CaseBindCarrier(ped);ClearCaseMarker();
+             Help(plutCase.sourcePickup?"Plutonium collected: 12 cores.":"Plutonium case picked up.");
+             plutCase.sourcePickup=false;
+         }
+@@ -259,10 +264,18 @@
+     if(CaseOwnsPed(ped)){
+         CPlayerPed::bDontAllowWeaponChange=true;
+         MaskCaseInput(pad->NewState);MaskCaseInput(pad->PCTempKeyState);MaskCaseInput(pad->PCTempJoyState);MaskCaseInput(pad->PCTempMouseState);
+-        if(plutCase.transferring){pad->NewState.LeftStickX=pad->NewState.LeftStickY=0;pad->NewState.DPadLeft=pad->NewState.DPadRight=pad->NewState.DPadUp=pad->NewState.DPadDown=0;}
++        if(plutCase.transferring||plutCase.returning){pad->NewState.LeftStickX=pad->NewState.LeftStickY=0;pad->NewState.DPadLeft=pad->NewState.DPadRight=pad->NewState.DPadUp=pad->NewState.DPadDown=0;}
+     }
+ }
+ void UpdatePlutoniumCase(CAutomobile *car,CPed *ped){
++    if(plutCase.returning){
++        if(!ped||ped!=plutCase.carrier||!CaseNearGround(ped)||plutCase.inv.selected<0)plutCase.returning=false;
++        else if(CTimer::GetTimeInMilliseconds()-plutCase.returnAt>=680){
++            const bool full=plutCase.inv.cores[plutCase.inv.selected];
++            plutCase.returning=false;plutCase.inv.Return();CaseBindCarrier(nullptr);
++            Help(full?"Loaded canister returned.":"Empty canister returned.");
++        }
++    }
+     SeedCase(car);
+     UpdateCaseDoor(car,ped);
+     if(plutCase.inv.location==CaseLocation::Car){
+@@ -285,8 +298,11 @@
+     const float movement=Bound(CTimer::GetTimeStepInSeconds(),0.f,.1f)*3.5f;
+     plutCase.lidAngle+=Bound(goal-plutCase.lidAngle,-movement,movement);
+ }
+-bool HasPlutoniumCanister(){return plutCase.inv.selected>=0&&plutCase.carrier==FindPlayerPed();}
+-bool UsePlutoniumCore(){if(!plutCase.inv.Fuel())return false;CaseBindCarrier(nullptr);return true;}
++bool HasPlutoniumCanister(){return plutCase.inv.selected>=0&&plutCase.inv.cores[plutCase.inv.selected]&&!plutCase.returning&&plutCase.carrier==FindPlayerPed();}
++bool UsePlutoniumCore(){const int slot=plutCase.inv.selected;
++    if(!plutCase.inv.Fuel())return false;
++    plutCase.inv.selected=slot; // keep the spent shell in hand and its rack position empty
++    return true;}
+ int PlutoniumCoresRemaining(){return plutCase.inv.Remaining();}
+ CMatrix CaseHandMatrix(CPed *ped,bool insert){
+     CMatrix m;m.SetUnity();m.GetRight()=ped->GetRight();m.GetForward()=ped->GetForward();m.GetUp()=ped->GetUp();
+@@ -343,20 +359,64 @@
+     const float t=plutCase.retrieve?1.f-plutCase.transferPose.travel:plutCase.transferPose.travel;
+     const auto p=PlutoniumCase::TransferPoint({handLocal.x,handLocal.y,handLocal.z},{floor.x,floor.y,floor.z},right,t);
+     const float carriedYaw=atan2f(-DotProduct(ped->GetForward(),car->GetRight()),DotProduct(ped->GetForward(),car->GetForward()));
+-    const float floorYaw=floor.x>0?HALFPI:-HALFPI;
++    const float floorYaw=floor.x>0?0.f:-HALFPI; // passenger latches face the seat
+     const float yaw=carriedYaw+remainderf(floorYaw-carriedYaw,2.f*PI)*PlutoniumCase::Smooth(t/.38f);
+     return CaseVehicleBasis(car,CVector(p.x,p.y,p.z),yaw);
+ }
++float CaseLift(bool box){
++    const uint32 now=CTimer::GetTimeInMilliseconds();
++    if(!box&&plutCase.returning)return 1.f-PlutoniumCase::Smooth((now-plutCase.returnAt)/680.f);
++    const uint32 start=box?plutCase.boxLift:plutCase.liftStarted;
++    return start?PlutoniumCase::Smooth((now-start)/680.f):1.f;
++}
++// Local animation only. Leave the collision body at the interaction point.
++CVector ServiceStep(CPed *ped, CAutomobile *car){
++    const float t=FillEase(0,1.25f)-FillEase(14,16);
++    const CVector to=car->GetMatrix()*CVector(.025f,-2.61f,.50f)-ped->GetPosition();
++    return CVector(to.x,to.y,0.f)*t;
++}
++// Transfer, hand pose, and render sample the same object trajectory.
++CMatrix CaseGrip(CPed *ped,bool box){
++    CMatrix m=CaseHandMatrix(ped,!box);
++    auto *car=Car();
++    if(!box&&refueling&&variant==1&&car&&car->GetClump()==fillMesh){
++        m.GetPosition()+=ServiceStep(ped,car);
++        const float reach=FillEase(2.7f,5.f)-FillEase(10.f,13.f);
++        const float lower=FillEase(5,6)-FillEase(9,10);
++        const float angle=HALFPI*(FillEase(3,5)-FillEase(6,7));
++        const CVector over(-.0002f,-1.6846f,.504f+.236f*(1.f-lower));
++        auto basis=CaseVehicleBasis(car,over,angle);
++        basis.GetPosition()=m.GetPosition()*(1.f-reach)+basis.GetPosition()*reach+
++            car->GetUp()*(.095f*sinf(PI*reach));
++        return basis;
++    }
++    const float t=CaseLift(box);
++    if(t<1.f){
++        const CVector from=box?plutCase.ground:GroundCaseMatrix()*CaseSlot(plutCase.inv.selected);
++        m.GetPosition()=from*(1.f-t)+m.GetPosition()*t+CVector(0,0,.135f*sinf(PI*t));
++    }
++    return m;
++}
++template <typename H> void CaseBend(H h,CPed *ped,float radians){
++    int rootID=RpHAnimIDGetIndex(h,2);if(rootID<0)return;
++    const CVector pivot(h->matrices[rootID].pos);
++    const CVector axis=ped->GetRight();
++    const float c=cosf(radians),s=-sinf(radians);
++    auto turn=[&](CVector v){return v*c+CrossProduct(axis,v)*s+axis*(DotProduct(axis,v)*(1.f-c));};
++    for(int i=0;i<h->numNodes;++i){
++        const int t=h->nodeInfo[i].id;
++        if(!((t>=2&&t<=5)||(t>=21&&t<=26)||(t>=31&&t<=36)))continue;
++        RwMatrix &m=h->matrices[i];
++        m.right=turn(m.right);m.up=turn(m.up);m.at=turn(m.at);m.pos=pivot+turn(CVector(m.pos)-pivot);
++        RwMatrixUpdate(&m);
++    }
++}
+ bool DrawPlutoniumInHands(CPed *ped){
+     if(!CaseOwnsPed(ped)||!plutCase.box||!plutCase.lid)return false;
+-    if(plutCase.inv.location==CaseLocation::Hands&&!CaseInTransit())RenderCase(CaseHandMatrix(ped,false),false);
+-    if(plutCase.inv.selected>=0&&!refueling){
+-        CMatrix m=CaseHandMatrix(ped,true);
+-        const float t=Bound((CTimer::GetTimeInMilliseconds()-plutCase.liftStarted)/380.f,0.f,1.f);
+-        const float q=t*t*(3.f-2.f*t);
+-        const CVector from=GroundCaseMatrix()*CaseSlot(plutCase.inv.selected);
+-        m.GetPosition()=from*(1-q)+m.GetPosition()*q+CVector(0,0,.23f*sinf(PI*q));
+-        SetInsertCore(true);RenderCaseClump(plutCase.insert,m);
++    if(plutCase.inv.location==CaseLocation::Hands&&!CaseInTransit())RenderCase(CaseGrip(ped,true),false);
++    if(plutCase.inv.selected>=0){
++        SetInsertCore(plutCase.inv.cores[plutCase.inv.selected]&&(!refueling||fillPhase<8.f));
++        RenderCaseClump(plutCase.insert,CaseGrip(ped,false));
+     }
+     return true;
+ }
+@@ -370,30 +430,59 @@
+        (TheCamera.GetPosition()-car->GetPosition()).MagnitudeSqr()<6400){
+         if(CaseInTransit()&&plutCase.carrier)RenderCase(CaseTransferMatrix(car,plutCase.carrier),false);
+         else if(plutCase.inv.location==CaseLocation::Car)
+-            RenderCase(CaseVehicleBasis(car,plutCase.storedLocal,plutCase.storedLocal.x>0?HALFPI:-HALFPI),false);
++            RenderCase(CaseVehicleBasis(car,plutCase.storedLocal,plutCase.storedLocal.x>0?0.f:-HALFPI),false);
+     }
+ }
+ bool PlutoniumPedPose(CPed *ped,bool apply){
+-    if(!CaseOwnsPed(ped)||refueling)return false;
++    if(!CaseOwnsPed(ped))return false;
+     const auto car=Car();
+     const bool transit=CaseInTransit()&&CaseOnCar(car);
+     const float towardFloor=plutCase.retrieve?1.f-plutCase.transferPose.travel:plutCase.transferPose.travel;
+-    if(transit&&towardFloor>=.60f)return false;
++
+     if(!transit&&!CaseHasHeldItem())return false;
+     if(!apply)return true;
+     auto h=GetAnimHierarchyFromSkinClump(ped->GetClump());if(!h||!h->matrices)return false;
+     const bool box=transit||plutCase.inv.location==CaseLocation::Hands;
+-    const CMatrix grip=transit?CaseTransferMatrix(car,ped):CaseHandMatrix(ped,!box);
++    const bool filling=refueling&&variant==1&&car&&car->GetClump()==fillMesh;
++    const CMatrix grip=transit?CaseTransferMatrix(car,ped):CaseGrip(ped,box);
++    const float bend=transit?.82f*sinf(PI*plutCase.transferPose.travel):
++        filling?.96f*(FillEase(0,1.25f)-FillEase(14,16)):1.52f*(1.f-CaseLift(box));
++    if(filling){
++        const auto delta=ServiceStep(ped,car);
++        for(int i=0;i<h->numNodes;++i){
++            auto &m=h->matrices[i];
++            m.pos=CVector(m.pos)+delta;
++            RwMatrixUpdate(&m);
++        }
++    }
++    if(bend>.001f)CaseBend(h,ped,bend);
++    if(filling){
++        const int neck=RpHAnimIDGetIndex(h,4),head=RpHAnimIDGetIndex(h,5);
++        if(neck>=0&&head>=0){
++            const CVector pivot(h->matrices[neck].pos),axis=ped->GetRight();
++            const float rot=.60f*bend,c=cosf(rot),s=sinf(rot);
++            auto turn=[&](CVector v){return v*c+CrossProduct(axis,v)*s+axis*(DotProduct(axis,v)*(1.f-c));};
++            for(int k:{neck,head}){
++                auto &m=h->matrices[k];m.right=turn(m.right);m.up=turn(m.up);m.at=turn(m.at);
++                m.pos=pivot+turn(CVector(m.pos)-pivot);RwMatrixUpdate(&m);
++            }
++        }
++    }
+     auto v=[](RwV3d x){return DonorLegPose::V(x.x,x.y,x.z);};
+     const int nodes[2][3]={{PED_UPPERARML,PED_FOREARML,PED_HANDL},{PED_UPPERARMR,PED_FOREARMR,PED_HANDR}};
+-    for(int side=box?0:1;side<2;++side){
++    for(int side=box||filling?0:1;side<2;++side){
+         int ids[3];bool valid=true;
+         for(int i=0;i<3;++i){ids[i]=RpHAnimIDGetIndex(h,ConvertPedNode2BoneTag(nodes[side][i]));valid &= ids[i]>=0&&ids[i]<h->numNodes;}
+         if(!valid)continue;
+         auto &upper=h->matrices[ids[0]],&lower=h->matrices[ids[1]],&hand=h->matrices[ids[2]];
+         const auto a=v(upper.pos),b=v(lower.pos),c=v(hand.pos);
+-        const auto target=grip*(box?CVector(side?.255f:-.255f,-.10f,.14f):CVector(.015f,0,.095f));
+-        const float reachWeight=transit?1.f-PlutoniumCase::Smooth((towardFloor-.36f)/.24f):1.f;
++        auto target=grip*(box?CVector(side?.255f:-.255f,-.10f,.14f):CVector(.015f,0,.095f));
++        if(filling&&side)target-=car->GetForward()*(.114f*(FillEase(2,5)-FillEase(10,13)));
++        float reachWeight=transit?1.f-PlutoniumCase::Smooth((towardFloor-.56f)/.30f):1.f;
++        if(filling&&!side){
++            target=car->GetMatrix()*(CVector(-.03f,-1.785f,.614f)+CapOffset());
++            reachWeight=FillEase(.35f,1.25f)-FillEase(14,15);
++        }
+         const auto wanted=c+(v(target)-c)*reachWeight;
+         DonorLegPose::V elbow,wrist;
+         // Do not inherit the swing of the walking animation as an elbow pole.
+@@ -405,6 +494,11 @@
+         };
+         const CMatrix oldHand(&hand);
+         orient(upper,b-a,elbow-a);orient(lower,c-b,wrist-elbow);orient(hand,b-c,elbow-wrist);
++        if(filling&&!side){
++            // Grip the top of the removed cap instead of extending the fist upward.
++            const float hold=FillEase(.55f,1.45f)-FillEase(14,15);
++            if(hold>0.f)orient(hand,elbow-wrist,(elbow-wrist)*(1.f-hold)+v(-car->GetForward()+car->GetUp()*.66f)*(.26f*hold));
++        }
+         lower.pos={elbow.x,elbow.y,elbow.z};hand.pos={wrist.x,wrist.y,wrist.z};
+         const CMatrix delta=CMatrix(&hand)*Invert(oldHand);
+         for(int i=ids[2]+1;i<h->numNodes;++i){
