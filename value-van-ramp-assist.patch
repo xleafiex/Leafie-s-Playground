@@ -1,0 +1,42 @@
+--- a/ValueVan.cpp
++++ b/ValueVan.cpp
+@@ -646,11 +646,39 @@
+   }
+   cargo={};latch.attached=false;
+  }
++ // Only brake inbound wheel-driven traffic on a deployed, stationary loader.
++ // Use truck coordinates; leave gravity, steering, suspension and reverse alone.
++ void Approach(CAutomobile *van,CPed *p){
++  if(!p->bInVehicle||!latch.opening||latch.open<1.f||!groundSet||latch.attached||transfer||
++     van->GetMoveSpeed().MagnitudeSqr()>.000025f)return;
++  auto *v=p->m_pMyVehicle;
++  if(!v||v==van||v->pDriver!=p||v->m_nNumPassengers||v->GetStatus()!=STATUS_PLAYER||
++     !v->bUsesCollision||v->m_area!=van->m_area||!v->IsCar())return;
++  const auto f=van->GetForward();
++  const float speed=DotProduct(v->GetMoveSpeed(),f);
++  if(speed<=0.f||DotProduct(v->GetForward(),f)<.95f||DotProduct(v->GetUp(),van->GetUp())<.92f)return;
++  const auto at=G::ToLocal(Pose(van->GetMatrix()),V(v->GetPosition()));
++  if(at.y<Sill-7.f||at.y>0.f||std::fabs(at.x)>.58f||at.z< -1.1f||at.z>.95f||
++     static_cast<CAutomobile*>(v)->m_nWheelsOnGround<1||!ExactlyFourRoadWheels(v)||
++     (v->GetModelIndex()==MI_DELUXO&&!ValidRear(v)))return;
++  const auto b=CargoEnvelope(v);
++  const auto mid=G::Pose{{-(b.low.x+b.high.x)*.5f,(Bay.low.y+Bay.high.y-b.low.y-b.high.y)*.5f,Bed-b.low.z}};
++  if(!G::Contains(Bay,b,mid,.006f,.027f,.04f,.145f))return;
++  const auto tip=ramp.In(RpClumpGetFrame(cl));
++  const float edge=tip.at.y+tip.axis[2].y*ExtensionPanel.low.z;
++  if(at.y+b.high.y<edge-.35f)return;
++  // ~4.5 mph at the incline, then ease toward the centre of the usable bay.
++  const float remaining=(std::max)(0.f,mid.at.y-at.y);
++  const float cap=(std::min)(.040f,remaining>.018f?.008f+remaining*.045f:0.f);
++  if(speed>cap)v->SetMoveSpeed(v->GetMoveSpeed()-f*(std::min)(speed-cap,.005f*CTimer::GetTimeStep()));
++ }
++
+  void Tick(CAutomobile *van,bool tab,bool focused,unsigned now){
+   auto*p=FindPlayerPed();
+   if(!p)return;
+   const auto body=Pose(van->GetMatrix());
+   const auto local=G::ToLocal(body,V(p->GetPosition()));
++  Approach(van,p);
+   bool driver=van->pDriver==p&&FindPlayerVehicle()==van;
+   bool seated=p->bInVehicle&&p->m_pMyVehicle&&p->m_pMyVehicle!=van&&p->m_pMyVehicle->pDriver==p&&
+     local.y>-4.9f&&local.y<1.3f&&std::fabs(local.x)<1.5f&&std::fabs(local.z)<2.5f;

@@ -438,3 +438,13 @@ The six donor roof lenses stay visible when off, with their original
 unlit face textures. Switching them on selects the matching lit faces
 and enables the existing ground lighting; switching them off clears
 both. In-game checks covered daylight and night.
+
+
+### Value Van ramp approach assist
+
+Apply value-van-ramp-assist.patch after value-van-roof-lamps.patch.
+The assist gently brakes an eligible player-driven car approaching
+a stationary van through its fully open ramp. It does not steer,
+alter collision, change the cargo fit check, or brake in reverse.
+Scripted native approaches passed with the Part I and II DeLoreans
+and a centered Manana. The off-center Manana was correctly rejected.
