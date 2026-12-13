@@ -1,0 +1,240 @@
+--- a/leaf-modules/delorean/Delorean.cpp
++++ b/leaf-modules/delorean/Delorean.cpp
+@@ -122,6 +122,7 @@
+ 
+ #include "DepartureWhite.h"
+ #include "RailWagon.h"
++#include "../hoverboard/HoverStemMelee.h"
+ namespace {
+ DepartureWhite::Pulse departureWhite;
+ const int Model = MI_DELUXO;
+@@ -2921,6 +2922,123 @@
+ #include "RemoteDispatcher.inl"
+ #include "BoardCargo.h"
+ #include "RemoteTransitRuntime.h"
++namespace Lightning {
++HoverStemMelee::State equip;
++RpAtomic *mesh=nullptr;
++bool owned=false,active=false,put=false,rear=false;
++int carRef=-1,pedRef=-1;
++RpClump *vehicleMesh=nullptr;
++uint32 started=0;
++CVector centre(0,0,0);
++float t=0;
++bool Clone(){
++    if(mesh)return true;
++    if(!model||!model->m_clump)return false;
++    RpAtomic *src=nullptr;
++    RpClumpForAllAtomics(model->m_clump,[](RpAtomic *a,void *p)->RpAtomic*{
++        auto n=GetFrameNodeName(RpAtomicGetFrame(a));
++        if(n&&!strcmp(n,"hookbttf1"))*static_cast<RpAtomic**>(p)=a;
++        return a;
++    },&src);
++    if(!src||!src->geometry||!src->geometry->numVertices)return false;
++    mesh=RpAtomicClone(src);if(!mesh)return false;
++    auto frame=RwFrameCreate();if(!frame){RpAtomicDestroy(mesh);mesh=nullptr;return false;}
++    RpAtomicSetFrame(mesh,frame);RpAtomicSetFlags(mesh,rpATOMICRENDER);
++    CVisibilityPlugins::SetAtomicRenderCallback(mesh,nil);
++    CVector lo(1e5f,1e5f,1e5f),hi(-1e5f,-1e5f,-1e5f);
++    for(int i=0;i<mesh->geometry->numVertices;i++){
++        auto v=mesh->geometry->morphTargets[0].vertices[i];
++        lo.x=Min(lo.x,v.x);lo.y=Min(lo.y,v.y);lo.z=Min(lo.z,v.z);
++        hi.x=Max(hi.x,v.x);hi.y=Max(hi.y,v.y);hi.z=Max(hi.z,v.z);
++    }
++    centre=(lo+hi)*.5f;return true;
++}
++void Clear(){
++    active=false;owned=false;equip.Unequip();pedRef=-1;carRef=-1;vehicleMesh=nullptr;
++    if(mesh){auto f=RpAtomicGetFrame(mesh);RpAtomicDestroy(mesh);RwFrameDestroy(f);mesh=nullptr;}
++}
++bool Busy(){return CaseHasHeldItem()||plutCase.transferring||RemoteActive()||refueling||cinematicTravel.active||
++    hoodSeat.ped||BoardCargo::action.ref>=0||CReplay::IsPlayingBack()||CCutsceneMgr::IsRunning();}
++bool Give(){
++    auto p=FindPlayerPed();
++    if(!enabled||active||Busy()||!CaseQuietPed(p)||!Clone()||!equip.Equip(p))return false;
++    pedRef=CPools::GetPedRef(p);owned=true;Help("Lightning hook equipped.");return true;
++}
++void Input(){
++    if(owned) equip.PrePad(FindPlayerPed(),CPad::GetPad(0),!active&&!Busy()&&!LeafMods::SpawnMenuOpen()&&!CTimer::GetIsPaused()&&!FrontEndMenuManager.m_bMenuActive);
++}
++bool Use(CAutomobile *c,bool side,bool back){
++    auto p=FindPlayerPed();
++    if(active)return true;
++    if(!c||!p||Busy()||plutCase.claimed||!CaseQuietPed(p)||!CaseMotionAllowed(c,p)||hookAnimating||(!side&&!back))return false;
++    if(hookMode==2){
++        if(!(hookDeployed?back:side))return false;
++        if(owned){Help("Already carrying a hook.");return true;}
++        if(!Clone()||!equip.Equip(p))return false;
++        pedRef=CPools::GetPedRef(p);rear=hookDeployed;put=false;
++    }else{
++        if(!owned||!equip.ShouldDraw(p)||hookMode!=1)return false;
++        rear=back;put=true;
++        hookMotion=rear?1.f:0.f;hookDeployed=rear;
++    }
++    carRef=CPools::GetVehicleRef(c);vehicleMesh=c->GetClump();
++    active=true;t=0;started=CTimer::GetTimeInMilliseconds();
++    p->m_fRotationCur=p->m_fRotationDest=(rear?c->GetForward():-c->GetRight()).Heading();
++    p->SetHeading(p->m_fRotationCur);
++    return true;
++}
++bool Match(CAutomobile *c){
++    return c&&CPools::GetVehicleRef(c)==carRef&&c->GetClump()==vehicleMesh&&variant==1&&hookMode==(put?1:2);
++}
++void Tick(){
++    auto c=Car();auto p=FindPlayerPed();
++    if(!active&&!owned)return;
++    bool valid=p&&CPools::GetPed(pedRef)==p&&!p->DyingOrDead();
++    if(!valid||Busy()||!equip.ShouldDraw(p)|| (active&&(!Match(c)||!CaseQuietPed(p)||!CaseMotionAllowed(c,p)||
++          (p->GetPosition()-c->GetPosition()).Magnitude()>4.8f))){
++        const bool restore=active&&Match(c);
++        active=false;equip.Unequip();
++        if(restore)Variation();
++        if(!valid||!owned)Clear();
++        return;
++    }
++    if(!active)return;
++    t=PlutoniumCase::Smooth((CTimer::GetTimeInMilliseconds()-started)/990.f);
++    if(t<1.f)return;
++    active=false;hookMode=put?2:1;hookDeployed=put&&rear;
++    hookMotion=hookDeployed?1.f:0.f;hookAnimating=false;hookWindReady=false;
++    owned=!put;
++    if(put)Clear();
++    Variation();UpdateHookAnimation();
++    Help(put?"Hook fitted.":"Hook removed. Tap Tab at either mount to refit.");
++}
++bool Draw(void *subject){
++    auto p=FindPlayerPed();
++    if(!mesh||!p||p!=subject||(!active&&!owned)||Busy()||!equip.ShouldDraw(p))return false;
++    auto h=GetAnimHierarchyFromSkinClump(p->GetClump());if(!h)return false;
++    int joint=RpHAnimIDGetIndex(h,ConvertPedNode2BoneTag(PED_HANDR));if(joint<0)return false;
++    CMatrix hand(&h->matrices[joint]);
++    CMatrix pose=hand;
++    pose.GetPosition()=hand.GetPosition()-Multiply3x3(pose,centre);
++    auto f=RpAtomicGetFrame(mesh);
++    if(active&&Match(Car())){
++        CMatrix parent,child;
++        parent.SetRotate(DEGTORAD(rear?300.863157f:178.7f),DEGTORAD(rear?0.f:-.04f),DEGTORAD(rear?0.f:-1.72f));
++        parent.GetPosition()=rear?CVector(0,-1.3675f,.846424f):CVector(.922921f,-1.46645f,.422211f);
++        child.SetUnity();child.GetPosition()=CVector(0,rear?.25f:0.f,0);
++        CMatrix rack=Car()->GetMatrix()*parent*child;
++        const float u=put?t:1.f-t;
++        RwMatrix a,b;pose.CopyToRwMatrix(&a);rack.CopyToRwMatrix(&b);
++        CQuaternion q,end;q.Set(a);end.Set(b);
++        if(q.x*end.x+q.y*end.y+q.z*end.z+q.w*end.w<0)end=-end;
++        q*=1-u;end*=u;q+=end;q.Normalise();q.Get(&a);
++        const CVector point=hand.GetPosition()*(1-u)+(rack*centre)*u+CVector(0,0,.34f*sinf(PI*u));
++        pose=CMatrix(&a);pose.GetPosition()=point-Multiply3x3(pose,centre);
++    }
++    pose.CopyToRwMatrix(RwFrameGetMatrix(f));RwFrameUpdateObjects(f);RpAtomicRender(mesh);return true;
++}
++}
++
+ // Steering plus Tab chooses an existing neighboring lane while stopped.
+  // Do not invent a link between separate tracks or risk switching levels.
+  enum class RailCouple { Main, Neighbor, NoRail, NoNeighbor, StopFirst, Occupied };
+@@ -2988,6 +3106,7 @@
+     // A subsequent menu spawn then takes the fresh road-mode path.
+     const auto failure=CWorld::Players[CWorld::PlayerInFocus].m_WBState;
+     if(failure==WBSTATE_WASTED || failure==WBSTATE_BUSTED){
++        Lightning::Clear();
+         CancelRefuel();
+         RailWagon::Clear();
+         BoardCargo::Stop(true);
+@@ -2996,7 +3115,7 @@
+         }
+         return;
+     }
+-    UpdateTimeCarFocus();
++    if(!Lightning::active)UpdateTimeCarFocus();
+     UpdateRemote();
+     ProcessRuntimeTest();
+     CAutomobile *audioCar=Car();
+@@ -3008,6 +3127,7 @@
+     if(paused) return;
+     BoardCargo::Tick();
+     UpdatePlutoniumCase(Car(),FindPlayerPed());
++    Lightning::Tick();
+     presentDate=CClock::UsesRealCalendar() ? travelCalendar.UpdateNaturalDays(presentDate,CClock::GetNaturalCalendarDay()) : travelCalendar.Update(presentDate,CClock::GetHours());
+     UpdateHookDrops(CTimer::GetTimeStepInSeconds());
+     UpdateRemoteTransits();
+@@ -3105,6 +3225,10 @@
+     UpdateSID(car);
+     UpdateReactorEffects(car);
+     UpdateHookAnimation();
++    if(Lightning::active&&Lightning::Match(car)){
++        hidden.insert("hookbttf1");hidden.insert("hookcableplugbttf1");
++        hidden.insert("hookcablesonbttf1");ApplyVisibility();
++    }
+     UpdatePhysicsAttachments(car);
+     // Physics must continue while the window is unfocused; only keyboard
+     // interactions are suppressed in the background.
+@@ -3193,15 +3317,8 @@
+         const bool nearRear=!FindPlayerPed()->bInVehicle &&
+             std::fabs(localX)<0.9f && localY < -1.8f && localY > -4.5f && std::fabs(localZ)<2.0f;
+         const bool nearSide=!FindPlayerPed()->bInVehicle && Abs(localX)>0.75f && Abs(localX)<3.0f && Abs(localY)<2.5f && Abs(DotProduct(relative,car->GetUp()))<2.25f;
+-        const bool hookAction = (hookMode==2 && !hookDeployed && nearSide && localX>0.0f) ||
+-            (hookMode==2 && hookDeployed && nearRear);
+-        if(variant==1 && hookAction && !hookAnimating && !refueling && !FindPlayerPed()->bInVehicle) {
+-            hookDeployed=!hookDeployed;
+-            Variation();
+-            hookAnimating=true;
+-            Help(hookDeployed?"Hook deployed.":"Hook stored.");
+-            Log(hookDeployed?"Hook deployed":"Hook stored");
+-        } else if(nearRear) BeginRefuel(car);
++        if(variant==1&&Lightning::Use(car,nearSide&&localX>0,nearRear))return;
++        else if(nearRear) BeginRefuel(car);
+         else {
+             Help("Stand behind the DeLorean between the vents to refuel.");
+         }
+@@ -3229,7 +3346,7 @@
+         Log(circuits ? "Time circuits enabled" : "Time circuits disabled");
+     }
+     if(variationPressed) {
+-        if(refueling || hookAnimating || hover || hoverTransition || car->GetMoveSpeed().Magnitude()>=0.02f)
++        if(Lightning::active || (variant==1&&hookMode==1&&Lightning::owned) || refueling || hookAnimating || hover || hoverTransition || car->GetMoveSpeed().Magnitude()>=0.02f)
+             Help("Land and stop before switching DeLorean variants.");
+         else {
+             if(frames.count("plate") && originals.count("plate")) {
+@@ -3889,6 +4006,7 @@
+ void Shutdown() {
+     RailWagon::Clear();
+     BoardCargo::Stop(true);
++    Lightning::Clear();
+     ShutdownPlutoniumCase();
+     ShutdownRemote();
+     ShutdownHoverVolume();
+@@ -4015,14 +4133,14 @@
+ }
+ }
+ extern "C" __declspec(dllexport) bool LeafPedPose(void *ped,bool apply) {return PlutoniumPedPose(static_cast<CPed*>(ped),apply)||RemotePedPose(static_cast<CPed*>(ped),apply)||HoodPedPose(static_cast<CPed*>(ped),apply)||DriverPedalPose(static_cast<CPed*>(ped),apply);}
+-extern "C" __declspec(dllexport) void LeafPreInput(){CasePreInput();RemotePreInput();if(!RemoteActive()&&!CaseHasHeldItem()&&!plutCase.transferring)HoodPreInput();}
++extern "C" __declspec(dllexport) void LeafPreInput(){Lightning::Input();CasePreInput();RemotePreInput();if(!RemoteActive()&&!CaseHasHeldItem()&&!plutCase.transferring)HoodPreInput();}
+ extern "C" __declspec(dllexport) bool LeafVehicleControl(void *vehicle){
+     auto car=static_cast<CAutomobile*>(vehicle);
+     RemoteVehicleControl(car);
+     return HoodVehicleControl(car);
+ }
+ extern "C" __declspec(dllexport) bool LeafOwnsPedMovement(void *ped){return CaseOwnsPed(ped)||(RemoteActive() && ped==remote.ped)||(ped==hoodSeat.ped&&hoodSeat.ped);}
+-extern "C" __declspec(dllexport) bool LeafPedAttachment(void *ped){return DrawPlutoniumInHands(static_cast<CPed*>(ped))||DrawRemote(static_cast<CPed*>(ped))||(ped==hoodSeat.ped&&hoodSeat.ped);}
++extern "C" __declspec(dllexport) bool LeafPedAttachment(void *ped){return DrawPlutoniumInHands(static_cast<CPed*>(ped))||Lightning::Draw(ped)||DrawRemote(static_cast<CPed*>(ped))||(ped==hoodSeat.ped&&hoodSeat.ped);}
+ extern "C" __declspec(dllexport) bool LeafPlayerControl(void *ped){return RemoteActive() && ped==remote.ped;}
+ extern "C" __declspec(dllexport) const LeafMod *LeafGetMod() { return &mod; }
+ extern "C" __declspec(dllexport) bool LeafAllowsVehicleBail(void *vehicle){return vehicle&&vehicle==Car()&&hover&&!cinematicTravel.active;}
+@@ -4054,7 +4172,7 @@
+ extern "C" __declspec(dllexport) bool LeafHoverboardCargoPose(int carRef,float *matrix12){
+     return BoardCargo::Pose(carRef,matrix12);
+ }
+-extern "C" __declspec(dllexport) bool LeafCanReload(){return BoardCargo::action.ref<0 && !remote.active && !CaseHasHeldItem() && !plutCase.transferring && LeafReload::CanReloadVehicles([](int id){return id==Model;});}
++extern "C" __declspec(dllexport) bool LeafCanReload(){return !Lightning::active && !Lightning::owned && BoardCargo::action.ref<0 && !remote.active && !CaseHasHeldItem() && !plutCase.transferring && LeafReload::CanReloadVehicles([](int id){return id==Model;});}
+ extern "C" __declspec(dllexport) void LeafPrepareReload(){LeafReload::ClearVehicles([](int id){return id==Model;});}
+ // Optional read-only clock bridge for other removable Leaf packages.
+ extern "C" __declspec(dllexport) int LeafPresentYear() { return presentDate / 10000; }
+@@ -4097,6 +4215,8 @@
+ 
+ 
+ extern "C" __declspec(dllexport) bool LeafSpawnChoice(int choice){
++ if(choice==103)return Lightning::Give();
++ if(Lightning::active||(choice==3&&Lightning::owned))return false;
+  if(choice>=100&&choice<=102){pennantMode=choice-100;Help(pennantMode==1?"Pennant tied to rear-right hover strut.":pennantMode==2?"Pennant tied around the interior steering column.":"Pennant hidden.");return true;}
+  if(choice<0 || choice>7)return false;
+  if(hoodSeat.ped){Help("Step down from the hood before changing the DeLorean variant.");return false;}

@@ -354,3 +354,14 @@ and until the player returns it. The passenger footwell faces the
 case latches toward the seat. Native scripted interaction checks
 covered stowing, retrieving, cancellation, refueling, and returning
 the empty canister. No original meshes or textures are included.
+
+
+### Part I lightning hook
+
+Apply delorean-lightning-hook.patch after delorean-fueling.patch and
+lightning-hook-menu.patch after the equipment menu changes. Rebuild the
+module and host together. Tab transfers the hook at the passenger and
+rear mounts. The Playground Weapons menu equips the same in-game prop,
+with the normal attack input and without changing a weapon slot.
+Native checks covered both mounts, a swing, menu selection, duplicate
+prevention, and the case and hoverboard input guards. No assets included.

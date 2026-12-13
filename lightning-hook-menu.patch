@@ -1,0 +1,11 @@
+--- a/src/extras/debugmenu.cpp
++++ b/src/extras/debugmenu.cpp
+@@ -2226,6 +2226,8 @@
+ DebugMenuAddCmd(const char *path, const char *name, TriggerFunc triggerFunc)
+ {
+ #ifdef LEAF_OPEN_WORLD
++    if(!strcmp(path,"Spawn|Weapons|Playground Weapons")&&!strcmp(name,"Walkman"))
++        DebugMenuAddCmd(path,"Lightning Hook",[](){LeafMods::SpawnFromPackage("delorean",103);});
+     if(RemovePlaygroundDebugShortcut(name)) return nil;
+ #endif
+     Menu *m = findMenu(path);

@@ -56,3 +56,5 @@
 !/value-van-delorean-fit.patch
 !/value-van-cargo-host.patch
 !/delorean-fueling.patch
+!/delorean-lightning-hook.patch
+!/lightning-hook-menu.patch
