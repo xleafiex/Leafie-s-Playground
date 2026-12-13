@@ -384,3 +384,12 @@ to the rider's hands and the bridle and use local clearance around
 the neck. Only the mount and mounted ride draw them. Carriage-team
 horses select directional turning clips without changing the wagon
 controls, horse sprint, or player inventory.
+
+
+### Two-handed lightning hook
+
+Apply lightning-hook-grip.patch after delorean-lightning-hook.patch.
+The hook sits across both hands and uses the base game's katana attack
+animation. The mount interactions, weapon inventory, and hit behavior
+are unchanged. The hoverboard's melee helper keeps its previous
+default motion; the hook opts into the katana motion.

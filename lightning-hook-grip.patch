@@ -1,0 +1,142 @@
+--- a/leaf-modules/hoverboard/HoverStemMelee.h
++++ b/leaf-modules/hoverboard/HoverStemMelee.h
+@@ -58,7 +58,7 @@
+ 
+  // After native pad update, before CPlayerPed::ProcessPlayerWeapon. The
+  // caller's allowed gate covers pause, cutscenes, replay, UI, and ride mode.
+- void PrePad(CPlayerPed *p, CPad *pad, bool allowed) {
++ void PrePad(CPlayerPed *p, CPad *pad, bool allowed, CWeaponInfo *motion=nullptr) {
+   if (!Bound(p) || !Available(p)) { if (ped_) Unequip(false); return; }
+   if (!OnUnarmed(p) || p->m_nSelectedWepSlot!=0) {
+    restore_=false; held_=true; StopSwing(p); return; // player chose another weapon
+@@ -103,8 +103,9 @@
+    }
+   }
+   if (!clicked || !p->GetClump()) return;
+-  swing_=CAnimManager::BlendAnimation(p->GetClump(),info->m_AnimToPlay,
+-                                    CPed::GetPrimaryFireAnim(info),8.0f);
++  if (!motion) motion=info;
++  swing_=CAnimManager::BlendAnimation(p->GetClump(),motion->m_AnimToPlay,
++                                    CPed::GetPrimaryFireAnim(motion),8.0f);
+   if (!swing_) return;
+   swing_->flags=(swing_->flags|ASSOC_FADEOUTWHENDONE|ASSOC_DELETEFADEDOUT)&~ASSOC_REPEAT;
+   swing_->SetCurrentTime(0.0f);
+@@ -112,6 +113,7 @@
+   time_=0.0f; struck_=false;
+  }
+ 
++bool Swinging(CPlayerPed *p)const{return Bound(p)&&FindSwing(p)!=nullptr;}
+ private:
+  CPlayerPed *ped_=nullptr;
+  int owner_=-1;
+--- a/leaf-modules/delorean/Delorean.cpp
++++ b/leaf-modules/delorean/Delorean.cpp
+@@ -2924,15 +2924,40 @@
+ #include "RemoteTransitRuntime.h"
+ namespace Lightning {
+ HoverStemMelee::State equip;
++int pedRef=-1;
++CAnimBlendAssociation *carry=nullptr;
++CAnimBlendAssociation *CarryOn(CPlayerPed *p){
++    if(!carry||!p||CPools::GetPed(pedRef)!=p||!p->GetClump())return nullptr;
++    for(auto *a=RpAnimBlendClumpGetFirstAssociation(p->GetClump());a;a=RpAnimBlendGetNextAssociation(a))
++        if(a==carry&&a->animId==ANIM_STD_IDLE_BIGGUN)return a;
++    return nullptr;
++}
++void Lower(){
++    if(auto *a=CarryOn(FindPlayerPed())){a->flags|=ASSOC_DELETEFADEDOUT;a->blendDelta=-12.f;}
++    carry=nullptr;
++}
+ RpAtomic *mesh=nullptr;
+ bool owned=false,active=false,put=false,rear=false;
+-int carRef=-1,pedRef=-1;
++int carRef=-1;
+ RpClump *vehicleMesh=nullptr;
+ uint32 started=0;
+ CVector centre(0,0,0);
+ float t=0;
++int motionBlock=-1;
++bool AcquireMotion(){
++    if(motionBlock>=0)return true;
++    int index=CAnimManager::GetAnimationBlockIndex("knife");
++    auto block=CAnimManager::GetAnimationBlock("knife");
++    if(index<0||!block)return false;
++    if(!block->isLoaded){
++        CStreaming::RequestAnim(index,STREAMFLAGS_DEPENDENCY|STREAMFLAGS_PRIORITY);
++        CStreaming::LoadAllRequestedModels(true);
++    }
++    if(!block->isLoaded)return false;
++    CAnimManager::AddAnimBlockRef(index);motionBlock=index;return true;
++}
+ bool Clone(){
+-    if(mesh)return true;
++    if(mesh)return AcquireMotion();
+     if(!model||!model->m_clump)return false;
+     RpAtomic *src=nullptr;
+     RpClumpForAllAtomics(model->m_clump,[](RpAtomic *a,void *p)->RpAtomic*{
+@@ -2951,10 +2976,10 @@
+         lo.x=Min(lo.x,v.x);lo.y=Min(lo.y,v.y);lo.z=Min(lo.z,v.z);
+         hi.x=Max(hi.x,v.x);hi.y=Max(hi.y,v.y);hi.z=Max(hi.z,v.z);
+     }
+-    centre=(lo+hi)*.5f;return true;
++    centre=(lo+hi)*.5f;return AcquireMotion();
+ }
+ void Clear(){
+-    active=false;owned=false;equip.Unequip();pedRef=-1;carRef=-1;vehicleMesh=nullptr;
++    Lower();active=false;owned=false;equip.Unequip();if(motionBlock>=0){CAnimManager::RemoveAnimBlockRefWithoutDelete(motionBlock);motionBlock=-1;}pedRef=-1;carRef=-1;vehicleMesh=nullptr;
+     if(mesh){auto f=RpAtomicGetFrame(mesh);RpAtomicDestroy(mesh);RwFrameDestroy(f);mesh=nullptr;}
+ }
+ bool Busy(){return CaseHasHeldItem()||plutCase.transferring||RemoteActive()||refueling||cinematicTravel.active||
+@@ -2965,7 +2990,11 @@
+     pedRef=CPools::GetPedRef(p);owned=true;Help("Lightning hook equipped.");return true;
+ }
+ void Input(){
+-    if(owned) equip.PrePad(FindPlayerPed(),CPad::GetPad(0),!active&&!Busy()&&!LeafMods::SpawnMenuOpen()&&!CTimer::GetIsPaused()&&!FrontEndMenuManager.m_bMenuActive);
++    if(owned) equip.PrePad(FindPlayerPed(),CPad::GetPad(0),!active&&!Busy()&&!LeafMods::SpawnMenuOpen()&&!CTimer::GetIsPaused()&&!FrontEndMenuManager.m_bMenuActive,
++        CWeaponInfo::GetWeaponInfo(WEAPONTYPE_KATANA));
++    auto p=FindPlayerPed();
++    if(!owned||!p||active||Busy()||!equip.ShouldDraw(p)||equip.Swinging(p)||!p->bIsStanding||!p->IsPedInControl()||!p->GetClump()){Lower();return;}
++    if(!CarryOn(p))carry=CAnimManager::BlendAnimation(p->GetClump(),ASSOCGRP_STD,ANIM_STD_IDLE_BIGGUN,10.f);
+ }
+ bool Use(CAutomobile *c,bool side,bool back){
+     auto p=FindPlayerPed();
+@@ -2997,7 +3026,7 @@
+     if(!valid||Busy()||!equip.ShouldDraw(p)|| (active&&(!Match(c)||!CaseQuietPed(p)||!CaseMotionAllowed(c,p)||
+           (p->GetPosition()-c->GetPosition()).Magnitude()>4.8f))){
+         const bool restore=active&&Match(c);
+-        active=false;equip.Unequip();
++        Lower();active=false;equip.Unequip();
+         if(restore)Variation();
+         if(!valid||!owned)Clear();
+         return;
+@@ -3019,7 +3048,20 @@
+     int joint=RpHAnimIDGetIndex(h,ConvertPedNode2BoneTag(PED_HANDR));if(joint<0)return false;
+     CMatrix hand(&h->matrices[joint]);
+     CMatrix pose=hand;
+-    pose.GetPosition()=hand.GetPosition()-Multiply3x3(pose,centre);
++    const int left=RpHAnimIDGetIndex(h,ConvertPedNode2BoneTag(PED_HANDL));
++    if(left>=0){
++        CMatrix other(&h->matrices[left]);
++        CVector span=other.GetPosition()-hand.GetPosition();
++        if(span.Magnitude()>.045f){
++            span.Normalise();
++            const CVector ref=std::fabs(span.z)<.9f?CVector(0,0,1):CVector(0,1,0);
++            pose.GetForward()=-span;
++            pose.GetRight()=CrossProduct(pose.GetForward(),ref);pose.GetRight().Normalise();
++            pose.GetUp()=CrossProduct(pose.GetRight(),pose.GetForward());
++        }
++    }
++    const CVector grasp(0,-.76f,0);
++    pose.GetPosition()=hand.GetPosition()-Multiply3x3(pose,grasp);
+     auto f=RpAtomicGetFrame(mesh);
+     if(active&&Match(Car())){
+         CMatrix parent,child;
+@@ -3032,7 +3074,7 @@
+         CQuaternion q,end;q.Set(a);end.Set(b);
+         if(q.x*end.x+q.y*end.y+q.z*end.z+q.w*end.w<0)end=-end;
+         q*=1-u;end*=u;q+=end;q.Normalise();q.Get(&a);
+-        const CVector point=hand.GetPosition()*(1-u)+(rack*centre)*u+CVector(0,0,.34f*sinf(PI*u));
++        const CVector point=(pose*centre)*(1-u)+(rack*centre)*u+CVector(0,0,.34f*sinf(PI*u));
+         pose=CMatrix(&a);pose.GetPosition()=point-Multiply3x3(pose,centre);
+     }
+     pose.CopyToRwMatrix(RwFrameGetMatrix(f));RwFrameUpdateObjects(f);RpAtomicRender(mesh);return true;
