@@ -1,0 +1,67 @@
+--- a/leaf-modules/wagons/WagonDrive.h
++++ b/leaf-modules/wagons/WagonDrive.h
+@@ -8,7 +8,7 @@
+     Vec front{},rear{},tbar{};
+     float wheelbase=0,maxSteering=0,ropeLength=GunHorse::Inches(160);
+     float topSpeed=4.0f,spurSpeed=7.0f,reverseSpeed=1.25f;
+-    float acceleration=2.4f,coast=1.4f,braking=4.5f,steeringRate=.7f;
++    float acceleration=3.0f,coast=1.4f,braking=5.25f,steeringRate=.85f;
+     float maxStep=.22f,maxGrade=.7f,maxWheelGap=.09f;
+     TeamProfile team;
+     bool Initialise(const std::vector<Bone> &rig,const Data &data,bool open){
+@@ -153,8 +153,9 @@
+         auto candidate=next;
+         float target=input.brake||!next.horseCount?0:input.throttle*(input.throttle<0?p.reverseSpeed:input.spur?p.spurSpeed:p.topSpeed);
+         // Change direction through a stop instead of jumping across zero speed.
+-        if(target*next.speed<0)target=0;
+-        const float rate=input.brake||target*next.speed<0?p.braking:std::fabs(target)<std::fabs(next.speed)?p.coast:p.acceleration;
++        const bool reversing=target*next.speed<0;
++        if(reversing)target=0;
++        const float rate=input.brake||reversing?p.braking:std::fabs(target)<std::fabs(next.speed)?p.coast:p.acceleration;
+         candidate.speed=GunHorse::Approach(next.speed,target,rate*dt);
+         const float moving=std::clamp(std::fabs(candidate.speed),0.f,1.f);
+         candidate.steering=GunHorse::Approach(next.steering,input.steer*p.maxSteering,p.steeringRate*moving*dt);
+--- a/leaf-modules/wagons/WagonClearance.h
++++ b/leaf-modules/wagons/WagonClearance.h
+@@ -19,6 +19,22 @@
+     }
+     template<class Probe>bool Blocked(const Pose &from,const Pose &to,Probe &&probe)const{
+         constexpr float radius=.22f;
++        // Fill between the original columns at waist height so a narrow post
++        // cannot slip through the face or flank of a turning coach.
++        for(int side=0;side<2;++side){
++            const float span=(side?high.y-low.y:high.x-low.x)-2*radius;
++            const int half=int(std::ceil(span/(3.5f*radius)));
++            for(int i=1;i<2*half;++i){
++                if(i==half)continue;
++                const float along=radius+span*i/(2*half);
++                for(int edge=0;edge<2;++edge){
++                    const Vec local{side?(edge?high.x-radius:low.x+radius):low.x+along,
++                        side?low.y+along:(edge?high.y-radius:low.y+radius),(low.z+high.z)*.5f};
++                    if(probe(from.position+GunHorse::Rotate(from.rotation,local),
++                             to.position+GunHorse::Rotate(to.rotation,local),radius))return true;
++                }
++            }
++        }
+         for(float x:{low.x+radius,(low.x+high.x)*.5f,high.x-radius})
+             for(float y:{low.y+radius,(low.y+high.y)*.5f,high.y-radius})
+                 for(float z:{low.z+radius,(low.z+high.z)*.5f,high.z-radius}){
+--- a/leaf-modules/wagons/Wagons.cpp
++++ b/leaf-modules/wagons/Wagons.cpp
+@@ -89,7 +89,7 @@
+                     if(Dot(at-old,at-old)>1e-8f&&CWorld::ProcessLineOfSight(C(old),C(at),hit,entity,true,true,false,true,true,false,false,false))return true;
+                     return false;
+                 }))return true;
+-        for(const auto &horse:horses)for(float y:{-.5f,.5f})for(float z:{.7f,1.2f}){
++        for(const auto &horse:horses)for(float y:{-.5f,0.f,.5f})for(float z:{.7f,1.2f}){
+             Vec at=horse.position+Rotate(horse.rotation,{0,y,z});
+             if(CWorld::TestSphereAgainstWorld(C(at),.28f,nullptr,true,true,false,true,true,false))return true;
+         }
+@@ -298,6 +298,7 @@
+     for(auto &w:wagons){if(!w->proxy)continue;auto next=w->movement;auto env=w->World();
+         const GunWagon::DriveInput input=w.get()==driving?controls:GunWagon::DriveInput{0,0,false,true};
+         auto currentProfile=w->profile;GunHorse::TeamSpeedProfile(next.horseCount,w->teamVariants,currentProfile.topSpeed,currentProfile.spurSpeed);
++        currentProfile.topSpeed=std::min(currentProfile.spurSpeed,currentProfile.topSpeed*1.4f);
+         if(!GunWagon::Drive(next,input,seconds,w->skin.bones,w->data,env,currentProfile)||
+             (next.horseCount&&!api->update(next.horseCount,w->team,next.horses.data(),next.horseSpeed.data(),seconds))){w->movement.speed=0;continue;}
+         w->movement=std::move(next);if(!w->Position()){w->movement.speed=0;Release();}

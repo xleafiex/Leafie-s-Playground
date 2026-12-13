@@ -365,3 +365,13 @@ rear mounts. The Playground Weapons menu equips the same in-game prop,
 with the normal attack input and without changing a weapon slot.
 Native checks covered both mounts, a swing, menu selection, duplicate
 prevention, and the case and hoverboard input guards. No assets included.
+
+
+### Horse-drawn carriage driving
+
+Apply carriage-driving.patch to the local wagons module. It broadens
+obstacle checks around the wagon, brakes before reversing, and matches
+the wagon cruise to the mounted horse team's pace. Native scripted
+driving covered the stagecoach and open carriage; the standalone
+geometry tests also exercised a narrow post across both bodies.
+This patch does not change the mounted-horse sprint or rider inventory.
