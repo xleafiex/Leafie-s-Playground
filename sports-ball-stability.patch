@@ -1,0 +1,109 @@
+--- a/leaf-modules/balls/Balls.cpp
++++ b/leaf-modules/balls/Balls.cpp
+@@ -46,7 +46,7 @@
+ struct BallPhysics {float massKg,restitution;};
+ const BallPhysics poolPhysics={.163f,.86f}; // WPA range midpoint: 163 g.
+ Model models[24];CObject *objects[MaxBalls]={};
+-struct Impact {CVector previous{},normal{0,0,1};float age=10.f;bool soft=false;};
++struct Impact {CVector priorPosition{},previous{},normal{0,0,1};float age=10.f;bool soft=false;};
+ std::map<CObject*,Impact> impacts;
+ std::map<CObject*,CMatrix> renderMatrices;
+ std::vector<RwTexture*> textures;
+@@ -126,14 +126,93 @@
+  object->m_fMass=mass;object->m_fTurnMass=.4f*mass*radius*radius;
+  object->m_fElasticity=restitution;object->m_fAirResistance=.995f;object->m_fBuoyancy=0.f;
+  object->SetPosition(position);object->SetHeading(ped->m_fRotationCur);object->GetMatrix().UpdateRW();object->UpdateRwFrame();
+- *slot=object;object->RegisterReference((CEntity**)slot);CWorld::Add(object);object->AddToMovingList();
++ *slot=object;object->RegisterReference((CEntity**)slot);CWorld::Add(object); // Nonstatic objects are already added to the moving list here.
+  object->m_vecMoveSpeed=ped->m_vecMoveSpeed+CVector(0,0,.018f);object->m_vecTurnSpeed=CVector(.001f,.002f,.001f);
+- Impact impact;impact.previous=object->m_vecMoveSpeed;impact.normal=CVector(0,0,1);impact.age=10.f;impact.soft=models[modelIndex].soft;impacts[object]=impact;return true;
+-}
++ Impact impact;impact.priorPosition=position;impact.previous=object->m_vecMoveSpeed;impact.normal=CVector(0,0,1);impact.age=10.f;impact.soft=models[modelIndex].soft;impacts[object]=impact;return true;
++}
++// CheckCollision rolls the position back, then replays a whole frame at the
++// rebound speed. Only for our own balls and a verified level static floor,
++// retain the portion of that frame left after reaching the surface.
++void CorrectFloorBounce(CObject &o,const Impact &state){
++ const int index=o.GetModelIndex()-FirstModel;
++ if(index<0||index>=24||o.ObjectCreatedBy!=CONTROLLED_SUB_OBJECT||o.GetIsStatic()||
++    !o.bAffectedByGravity||o.bIsInWater)return;
++ // The host uses mass * slip for friction, ignoring the spin it adds.
++ // For a solid sphere this can reverse slip at 2.5x its old magnitude.
++ // Scale the pending friction pair to at most the kinetic-energy minimum:
++ // E(t) = |v+t*dv|^2 + (I/m)|w+t*dw|^2. Never touch contact impulses.
++ if(!o.m_pDamageEntity||o.m_pDamageEntity->IsBuilding()||o.m_pDamageEntity->GetIsStatic()){
++  auto &dv=o.m_vecMoveFriction;auto &dw=o.m_vecTurnFriction;
++  const float inertia=o.m_fTurnMass/o.m_fMass;
++  const float q=dv.MagnitudeSqr()+inertia*dw.MagnitudeSqr();
++  if(q>1.e-14f){
++   const float loss=-DotProduct(o.m_vecMoveSpeed,dv)-inertia*DotProduct(o.m_vecTurnSpeed,dw);
++   const float factor=std::max(0.f,std::min(1.f,loss/q));
++   dv*=factor;dw*=factor;
++  }
++ }
++ const auto &from=state.priorPosition;
++ const auto pos=o.GetPosition();
++ const float r=models[index].radius,step=CTimer::GetTimeStep();
++ // A lateral solver push can tunnel through a curb even with positive
++ // outgoing Z. Only protect a previously supported rolling ball; no
++ // arbitrary upward rescue, teleport, moving support or empty-space floor.
++ const CVector travel=pos-from;
++ if(step>0.f&&r>0.f&&fabsf(state.previous.z)<.04f&&fabsf(travel.z)<1.4f*r&&
++    travel.MagnitudeSqr()>.000001f&&travel.MagnitudeSqr()<4.f){
++  CColPoint before,after;CEntity *a=nullptr,*b=nullptr;
++  if(CWorld::ProcessVerticalLine(from,from.z-1.6f*r,before,a,true,false,false,false,false,false,nullptr)&&
++     a&&a->IsBuilding()&&before.normal.z>.75f&&from.z-before.point.z>=.94f*r&&
++     CWorld::ProcessVerticalLine(CVector(pos.x,pos.y,from.z+2.1f*r),from.z-2.4f*r,after,b,true,false,false,false,false,false,nullptr)&&
++     b&&b->IsBuilding()&&after.normal.z>.96f&&pos.z<after.point.z+.94f*r){
++   const float lip=after.point.z-before.point.z;
++   if(lip>.45f*r&&lip<=3.f*r){
++    CVector along(travel.x,travel.y,0.f);
++    if(along.MagnitudeSqr()>.000001f){
++     along.Normalise();
++     const float toward=DotProduct(o.m_vecMoveSpeed,along);
++     if(toward>0.f)o.m_vecMoveSpeed-=along*(toward*(1.f+o.m_fElasticity));
++     o.SetPosition(from);o.RemoveAndAdd();
++    }
++   }else if(fabsf(lip)<=.45f*r){
++    o.SetPosition(CVector(pos.x,pos.y,after.point.z+r+.002f));
++   }else return;
++   o.m_vecMoveSpeed.z=std::max(0.f,o.m_vecMoveSpeed.z);
++   o.GetMatrix().UpdateRW();o.UpdateRwFrame();return;
++  }
++ }
++ if(state.previous.z>0.f||o.m_vecMoveSpeed.z<=0.f)return;
++ if(o.m_pDamageEntity&&!o.m_pDamageEntity->IsBuilding()&&!o.m_pDamageEntity->GetIsStatic())return;
++ if(step<=0.f||r<=0.f||fabsf(pos.z-from.z)>step*o.m_vecMoveSpeed.z+.01f)return;
++ const float incoming=GRAVITY*step-state.previous.z;
++ if(o.m_vecMoveSpeed.z>incoming+.002f)return; // external impulse
++ CColPoint hit;CEntity *floor=nullptr;
++ if(!CWorld::ProcessVerticalLine(from,from.z-r-incoming*step-.005f,hit,floor,true,false,false,false,false,false,nullptr)||
++    !floor||!floor->IsBuilding()||hit.normal.z<.9995f)return;
++ const float support=hit.point.z+r+.002f;
++ const float gap=from.z-support;
++ if(gap<-.004f||gap>incoming*step+.003f)return;
++ CColPoint end;CEntity *next=nullptr;
++ if(!CWorld::ProcessVerticalLine(CVector(pos.x,pos.y,from.z),support-r-.006f,end,next,true,false,false,false,false,false,nullptr)||
++    !next||next!=floor||fabsf(end.point.z-hit.point.z)>.003f||end.normal.z<.9995f)return;
++ const float v=-state.previous.z;
++ const float impact=sqrtf(v*v+2.f*GRAVITY*std::max(0.f,gap));
++ const float remaining=std::max(0.f,step-(impact-v)/GRAVITY);
++ const float rebound=std::min(o.m_vecMoveSpeed.z,o.m_fElasticity*impact);
++ const bool settle=rebound<=std::max(.012f,1.25f*GRAVITY*step);
++ const float height=settle?0.f:remaining*(rebound-.5f*GRAVITY*remaining);
++ o.m_vecMoveSpeed.z=settle?0.f:rebound-GRAVITY*remaining;
++ o.SetPosition(CVector(pos.x,pos.y,end.point.z+r+.002f+height));
++ o.GetMatrix().UpdateRW();o.UpdateRwFrame();
++}
++
+ void Update(){
+  if(!ready||CTimer::GetIsPaused())return;const float dt=std::max(0.f,std::min(.1f,CTimer::GetTimeStepInSeconds()));
+  for(auto it=impacts.begin();it!=impacts.end();){auto object=it->first;if(!object||!IsObjectPointerValid(object)){it=impacts.erase(it);continue;}
+-  auto &state=it->second;CVector delta=object->m_vecMoveSpeed-state.previous;float magnitude=delta.Magnitude();
++  auto &state=it->second;
++  CorrectFloorBounce(*object,state);
++  state.priorPosition=object->GetPosition();
++  CVector delta=object->m_vecMoveSpeed-state.previous;float magnitude=delta.Magnitude();
+   if(state.soft&&magnitude>.045f){state.normal=delta/magnitude;state.age=0.f;}else state.age=std::min(1.f,state.age+dt);
+   state.previous=object->m_vecMoveSpeed;++it;}
+ }
