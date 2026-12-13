@@ -1,0 +1,75 @@
+--- a/src/extras/debugmenu.cpp
++++ b/src/extras/debugmenu.cpp
+@@ -661,11 +661,25 @@
+ 	if(selectedEntry)changeSelection(selectedEntry);
+ }
+ 
++static int DebugMenuColourOrder(const char *label)
++{
++#ifdef LEAF_OPEN_WORLD
++    if(!strcasecmp(label,"First colour")) return 1;
++    if(!strcasecmp(label,"Second colour")) return 2;
++#endif
++    return 0;
++}
++
+ void
+ Menu::appendEntry(MenuEntry *entry)
+ {
+-	MenuEntry **mp;
+-	for(mp = &this->entries; *mp && strcasecmp((*mp)->name,entry->name)<=0; mp = &(*mp)->next){}
++    MenuEntry **mp;
++    const int order=DebugMenuColourOrder(entry->name);
++    for(mp=&entries;*mp;mp=&(*mp)->next){
++        const int existing=DebugMenuColourOrder((*mp)->name);
++        if(existing>order || (existing==order && strcasecmp((*mp)->name,entry->name)>0))
++            break;
++    }
+ 	entry->next = *mp;
+ 	*mp = entry;
+ 	entry->menu = this;
+@@ -796,6 +810,11 @@
+ Menu*
+ findMenu(const char *name)
+ {
++#ifdef LEAF_OPEN_WORLD
++    if(!strcasecmp(name,"Locations") || !strncasecmp(name,"Locations|",10) ||
++       !strcasecmp(name,"Spawn|Locations") || !strncasecmp(name,"Spawn|Locations|",16))
++        return nil;
++#endif
+     // Keep old core and package entry points usable, but expose one category.
+     if(!strcmp(name,"Vehicles")||!strncmp(name,"Vehicles|",9)||!strcmp(name,"Weapons")||!strncmp(name,"Weapons|",8))
+         return findMenu((std::string("Spawn|")+name).c_str());
+@@ -1877,9 +1896,20 @@
+ 	CPad::GetPad(0)->SetEnablePlayerControls(debugMenuControls);
+ }
+ 
++static bool RemovePlaygroundDebugShortcut(const char *name)
++{
++    if(!strncasecmp(name,"GUN - ",6)) name+=6;
++    const char *hidden[]={"Police Car on Road","Next Weapon Animation","Toggle Weapon View",
++                          "Unequip Weapon","Teleport to San Andreas Airport"};
++    for(const auto item : hidden)
++        if(!strcasecmp(item,name)) return true;
++    return false;
++}
++
+ void
+ DebugMenuAddLeafSpawnCmd(const char *path, const char *name)
+ {
++    if(RemovePlaygroundDebugShortcut(name)) return;
+ 	if (!menuInitialized)
+ 		DebugMenuInit();
+ 	const auto displayPath=DisplayLeafPath(path,name);
+@@ -2183,7 +2213,10 @@
+ MenuEntry*																			\
+ DebugMenuAddCmd(const char *path, const char *name, TriggerFunc triggerFunc)
+ {
+-	Menu *m = findMenu(path);
++#ifdef LEAF_OPEN_WORLD
++    if(RemovePlaygroundDebugShortcut(name)) return nil;
++#endif
++    Menu *m = findMenu(path);
+ 	if(m == nil)
+ 		return nil;
+ 	MenuEntry *e = new MenuEntry_Cmd(name, triggerFunc);

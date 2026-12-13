@@ -1,0 +1,164 @@
+--- a/src/core/Frontend.cpp
++++ b/src/core/Frontend.cpp
+@@ -4,6 +4,9 @@
+ #include "common.h"
+ #include "MusicManager.h"
+ #include "PlaygroundPaths.h"
++#ifdef LEAF_OPEN_WORLD
++#include "LeafCursor.h"
++#endif
+ #include "rtpng.h"
+ 
+ static int eraMenuRadioTrack = 0;
+@@ -2202,6 +2205,22 @@
+ 
+ // Reuse the engine's transparent splash artwork without changing menu TXDs.
+ static CSprite2d playgroundLogo;
++#ifdef LEAF_OPEN_WORLD
++static CSprite2d playgroundLeafCursor;
++static bool DrawPlaygroundLeafCursor(const CRect &rect)
++{
++    if(!playgroundLeafCursor.m_pTexture){
++        auto *raster=CreatePlaygroundLeafCursor();
++        if(!raster)return false;
++        playgroundLeafCursor.m_pTexture=RwTextureCreate(raster);
++        if(!playgroundLeafCursor.m_pTexture){RwRasterDestroy(raster);return false;}
++        RwTextureSetFilterMode(playgroundLeafCursor.m_pTexture,rwFILTERLINEAR);
++        playgroundLeafCursor.SetAddressing(rwTEXTUREADDRESSCLAMP);
++    }
++    playgroundLeafCursor.Draw(rect,CRGBA(255,255,255,255));
++    return true;
++}
++#endif
+ static void LoadPlaygroundLogo()
+ {
+ #ifdef LEAF_OPEN_WORLD
+@@ -2449,8 +2468,13 @@
+ 
+ 		mouse.Translate(m_nMousePosX, m_nMousePosY);
+ 		shad.Translate(m_nMousePosX, m_nMousePosY);
++#ifdef LEAF_OPEN_WORLD
++        if(!DrawPlaygroundLeafCursor(mouse))
++#endif
++        {
+ 		m_aFrontEndSprites[MENUSPRITE_MOUSE].Draw(shad, CRGBA(100, 100, 100, 50));
+ 		m_aFrontEndSprites[MENUSPRITE_MOUSE].Draw(mouse, CRGBA(255, 255, 255, 255));
++        }
+ 	}
+         return;
+     }
+@@ -2678,8 +2702,13 @@
+ 
+ 		mouse.Translate(m_nMousePosX, m_nMousePosY);
+ 		shad.Translate(m_nMousePosX, m_nMousePosY);
++#ifdef LEAF_OPEN_WORLD
++        if(!DrawPlaygroundLeafCursor(mouse))
++#endif
++        {
+ 		m_aFrontEndSprites[MENUSPRITE_MOUSE].Draw(shad, CRGBA(100, 100, 100, 50));
+ 		m_aFrontEndSprites[MENUSPRITE_MOUSE].Draw(mouse, CRGBA(255, 255, 255, 255));
++        }
+ 	}
+ }
+ 
+@@ -5846,6 +5875,9 @@
+ void
+ CMenuManager::UnloadTextures()
+ {
++#ifdef LEAF_OPEN_WORLD
++    playgroundLeafCursor.Delete();
++#endif
+ 	if (m_nCurrScreen == MENUPAGE_SOUND_SETTINGS)
+ 		DMAudio.StopFrontEndTrack();
+ 
+--- a/src/extras/debugmenu.cpp
++++ b/src/extras/debugmenu.cpp
+@@ -1602,6 +1602,9 @@
+ 
+ 
+ #endif
++#ifdef LEAF_OPEN_WORLD
++#include "LeafCursor.h"
++#endif
+ static uint8 cursorPx[] = {
+ #include "cursor.inc"
+ };
+@@ -1616,7 +1619,12 @@
+ 	createMenuFont();
+ 
+ 	RwInt32 w, h, d, flags;
+-	RwImage *img = RwImageCreate(16, 16, 32);
++    RwImage *img=nil;
++#ifdef LEAF_OPEN_WORLD
++    cursor=CreatePlaygroundLeafCursor();
++#endif
++    if(!cursor){
++    img = RwImageCreate(16, 16, 32);
+ 	assert(img);
+ 	RwImageSetPixels(img, cursorPx);
+ 	RwImageSetStride(img, RwImageGetWidth(img)*4);
+@@ -1625,6 +1633,7 @@
+ 	cursor = RwRasterSetFromImage(cursor, img);
+ 	assert(cursor);
+ 	RwImageDestroy(img);
++    }
+ 
+ 	img = RwImageCreate(32, 16, 32);
+ 	assert(img);
+--- /dev/null
++++ b/src/core/LeafCursor.h
+@@ -0,0 +1,54 @@
++// Original 16x16 Playground leaf, with its hotspot at the upper-left tip.
++#pragma once
++static RwRaster *CreatePlaygroundLeafCursor()
++{
++    static uint8 pixels[] = {
++        0,0,0,0,22,66,37,32,22,66,37,64,22,66,37,64,22,66,37,64,22,66,37,64,22,66,37,16,0,0,0,0,
++        0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
++        22,66,37,32,56,101,62,239,92,182,92,255,98,200,96,255,87,181,88,255,87,181,88,255,76,154,79,255,55,105,62,207,
++        22,66,37,96,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
++        22,66,37,64,50,144,77,255,148,223,137,255,114,220,109,255,119,222,112,255,139,228,127,255,129,225,120,255,109,219,105,255,
++        76,162,80,255,22,66,37,159,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
++        22,66,37,64,44,151,78,255,56,168,89,255,162,229,146,255,134,226,123,255,109,219,105,255,109,219,105,255,109,219,105,255,
++        134,226,123,255,92,166,90,255,22,66,37,96,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
++        22,66,37,64,41,139,72,255,65,173,94,255,92,188,109,255,148,223,137,255,119,222,112,255,129,225,120,255,139,228,127,255,
++        114,220,109,255,109,219,105,255,42,101,53,207,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
++        22,66,37,64,41,139,72,255,101,193,114,255,47,163,84,255,65,173,94,255,176,236,154,255,114,220,109,255,109,219,105,255,
++        109,219,105,255,124,223,116,255,86,156,86,255,22,66,37,16,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
++        22,66,37,16,45,126,68,255,83,183,104,255,47,163,84,255,83,183,104,255,56,168,89,255,148,223,137,255,134,226,123,255,
++        139,228,127,255,119,222,112,255,87,181,88,255,22,66,37,64,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
++        0,0,0,0,50,101,60,207,47,163,84,255,47,163,84,255,101,193,114,255,47,163,84,255,92,188,109,255,148,223,137,255,
++        114,220,109,255,109,219,105,255,87,181,88,255,22,66,37,64,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
++        0,0,0,0,22,66,37,96,38,127,66,255,92,188,109,255,56,168,89,255,47,163,84,255,101,193,114,255,56,168,89,255,
++        148,223,137,255,114,220,109,255,98,200,96,255,22,66,37,64,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
++        0,0,0,0,0,0,0,0,22,66,37,159,64,141,81,255,47,163,84,255,74,178,99,255,65,173,94,255,47,163,84,255,
++        56,168,89,255,148,223,137,255,92,182,92,255,22,66,37,64,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
++        0,0,0,0,0,0,0,0,0,0,0,0,22,66,37,96,28,88,48,207,63,135,78,255,41,139,72,255,41,139,72,255,
++        44,151,78,255,50,144,77,255,102,159,99,255,43,97,50,80,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
++        0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,22,66,37,16,22,66,37,64,22,66,37,64,
++        22,66,37,64,22,66,37,64,43,97,50,80,57,118,58,223,57,118,58,48,0,0,0,0,0,0,0,0,0,0,0,0,
++        0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
++        0,0,0,0,0,0,0,0,0,0,0,0,57,118,58,48,57,118,58,223,57,118,58,48,0,0,0,0,0,0,0,0,
++        0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
++        0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,57,118,58,48,57,118,58,223,57,118,58,48,0,0,0,0,
++        0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
++        0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,57,118,58,48,57,118,58,223,57,118,58,32,
++        0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
++        0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,57,118,58,32,0,0,0,0,
++    };
++    RwImage *image=RwImageCreate(16,16,32);
++    if(!image)return nil;
++    RwImageSetPixels(image,pixels);
++    RwImageSetStride(image,64);
++    RwInt32 w,h,d,flags;
++    RwRaster *raster=nil;
++    if(RwImageFindRasterFormat(image,rwRASTERTYPETEXTURE,&w,&h,&d,&flags)){
++        raster=RwRasterCreate(w,h,d,flags);
++        if(raster && !RwRasterSetFromImage(raster,image)){
++            RwRasterDestroy(raster);
++            raster=nil;
++        }
++    }
++    RwImageDestroy(image);
++    return raster;
++}

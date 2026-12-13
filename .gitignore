@@ -37,3 +37,6 @@
 !/stage_buskers.py
 !/gullwing-door-contact.patch
 !/jvc-game-audio.patch
+!/debug-menu-cleanup.patch
+!/leaf-cursor.patch
+!/escape-menu.patch

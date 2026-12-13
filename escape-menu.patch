@@ -1,0 +1,62 @@
+--- a/src/core/Frontend.cpp
++++ b/src/core/Frontend.cpp
+@@ -6,6 +6,8 @@
+ #include "PlaygroundPaths.h"
+ #ifdef LEAF_OPEN_WORLD
+ #include "LeafCursor.h"
++#include "PlaygroundEscape.h"
++#include "debugmenu.h"
+ #endif
+ #include "rtpng.h"
+ 
+@@ -5741,10 +5743,24 @@
+ void
+ CMenuManager::SwitchMenuOnAndOff()
+ {
+-	if (!TheCamera.m_WideScreenOn) {
++    auto *const pad=CPad::GetPad(0);
++    bool escape=pad->GetEscapeJustDown();
++#ifdef LEAF_OPEN_WORLD
++    static PlaygroundEscape gesture;
++    const bool playing=!m_bMenuActive && !m_bGameNotLoaded && !TheCamera.m_WideScreenOn &&
++        !m_bActivateSaveMenu && !m_bShutDownFrontEndRequested && !m_bStartUpFrontEndRequested;
++    const bool debug=DebugMenuIsOpen();
++    const auto action=gesture.Step(CTimer::GetTimeInMillisecondsPauseMode(),pad->GetEscape(),escape,playing && !debug);
++    if(playing){
++        if(debug && escape)DebugMenuClose();
++        if(action==PlaygroundEscape::Action::Debug)DebugMenuOpenPage("");
++        escape=(action==PlaygroundEscape::Action::Pause);
++    }
++#endif
++    if (!TheCamera.m_WideScreenOn) {
+ 
+ 		// Reminder: You need REGISTER_START_BUTTON defined to make it work.
+-		if ((CPad::GetPad(0)->GetStartJustDown() || CPad::GetPad(0)->GetEscapeJustDown())
++		if ((CPad::GetPad(0)->GetStartJustDown() || escape)
+ 			&& (!m_bMenuActive || m_nCurrScreen == MENUPAGE_PAUSE_MENU || m_nCurrScreen == MENUPAGE_CHOOSE_SAVE_SLOT || m_nCurrScreen == MENUPAGE_SAVE_CHEAT_WARNING)
+ 			|| m_bShutDownFrontEndRequested || m_bStartUpFrontEndRequested
+ #ifdef REGISTER_START_BUTTON
+--- /dev/null
++++ b/src/core/PlaygroundEscape.h
+@@ -0,0 +1,21 @@
++#pragma once
++#include <cstdint>
++struct PlaygroundEscape {
++    enum class Action { None, Pause, Debug };
++    static constexpr uint32_t LongPressMs=420;
++    uint32_t start=0;
++    bool armed=false;
++    bool opened=false;
++    Action Step(uint32_t now,bool down,bool press,bool eligible){
++        if(!eligible){armed=false; opened=false;return Action::None;}
++        if(press){armed=true;opened=false;start=now;}
++        if(!armed)return Action::None;
++        if(down){
++            if(!opened && uint32_t(now-start)>=LongPressMs){opened=true;return Action::Debug;}
++            return Action::None;
++        }
++        armed=false;
++        if(opened){opened=false;return Action::None;}
++        return uint32_t(now-start)>=LongPressMs?Action::Debug:Action::Pause;
++    }
++};
