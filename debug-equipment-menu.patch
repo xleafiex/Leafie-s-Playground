@@ -1,0 +1,21 @@
+--- a/src/extras/debugmenu.cpp
++++ b/src/extras/debugmenu.cpp
+@@ -892,7 +892,7 @@
+         return garagePages[5]+original.substr(8);
+     if(original=="Weapons" || original=="Spawn|Weapons"){
+         if(!strncmp(name,"GUN - ",6))return "Spawn|Weapons|GUN";
+-        if(!strncmp(name,"Parachute",9)||!strcmp(name,"Jetpack"))return "Spawn|Equipment";
++        if(!strcmp(name,"Jetpack"))return "Spawn|Weapons|San Andreas";
+         if(!strncmp(name,"Hoverboard",10) || !strcmp(name,"Skateboard - THUG"))return garagePages[5];
+         if(!strcmp(name,"Skateboard - SA"))return garagePages[4];
+     }
+@@ -1918,6 +1918,9 @@
+ void
+ DebugMenuAddLeafSpawnCmd(const char *path, const char *name)
+ {
++    // Hide only the two legacy leaf shortcuts, not the native SA grant or world pickup.
++    if((!strcmp(path,"Weapons") || !strcmp(path,"Spawn|Weapons")) &&
++       (!strcmp(name,"Parachute - SA") || !strcmp(name,"Parachute - alternate"))) return;
+     if(RemovePlaygroundDebugShortcut(name)) return;
+ 	if (!menuInitialized)
+ 		DebugMenuInit();
