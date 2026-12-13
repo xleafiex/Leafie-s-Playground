@@ -464,3 +464,13 @@ Apply hand-lantern-grip.patch last. It seats the handle inside the
 curled fingers by aligning the hand and rolling the forearm, without
 changing the elbow pose, wagon light, or throw. No mesh, texture,
 binary, film footage or Blender project is included in these patches.
+
+
+### Moonlit settings screens
+
+Apply moonlit-settings.patch after the current menu and local pause
+soundtrack code. Controls, Audio, Display, Graphics, Language and
+Player Setup use the Moonlit presentation. Text fallbacks repair
+missing captions while preserving original translations. Existing
+controls, settings, menu sound requests, and specialized rebinding
+UI are retained.

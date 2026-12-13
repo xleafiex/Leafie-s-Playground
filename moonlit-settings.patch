@@ -1,0 +1,186 @@
+--- a/src/core/Frontend.cpp
++++ b/src/core/Frontend.cpp
+@@ -916,9 +916,45 @@
+ 	DMAudio.ResetTimers(CTimer::GetTimeInMilliseconds());
+ }
+ 
++// These screens use native layout, state, controls and specialized helpers.
++static bool MoonlitSettings(int page)
++{
++ switch(page){
++ case MENUPAGE_SKIN_SELECT:case MENUPAGE_CONTROLLER_PC:case MENUPAGE_MOUSE_CONTROLS:
++ case MENUPAGE_LANGUAGE_SETTINGS:case MENUPAGE_DISPLAY_SETTINGS:
++ case MENUPAGE_SOUND_SETTINGS:
++#ifdef GRAPHICS_MENU_OPTIONS
++ case MENUPAGE_GRAPHICS_SETTINGS:
++#endif
++  return true;
++ default:return false;
++ }
++}
++// A stock text pack can lack the port's PC-only labels. Its error string is shared,
++// so each fallback must own its own text even when both sides of a row are absent.
++static wchar *MoonlitOption(const char *key)
++{
++    wchar *label=TheText.Get(key);
++    struct Entry { const char *key; const char *name; wchar text[48]; };
++    static Entry entries[]={
++        {"FET_GFX","Graphics"}, {"FET_AGS","Gamepad setup"}, {"FEC_JOD","Detect joystick"},
++        {"FEM_CSB","Cutscene borders"}, {"FEM_AUT","Auto"}, {"FEM_SCF","Screen mode"},
++        {"FED_FLS","Fullscreen"}, {"FED_WND","Windowed"}, {"FED_AAS","Anti-aliasing"},
++        {"FEM_ISL","Island loading"}, {"FEM_LOW","Low"}, {"FEM_MED","Medium"}, {"FEM_HIG","High"},
++        {"FEM_2PR","Dual pass rendering"}, {"FED_CLF","Colour filter"}, {"FEM_NON","None"},
++        {"FEM_SIM","Simple"}, {"FEM_NRM","Normal"}, {"FEM_MOB","Mobile"}, {"FED_MBL","Motion blur"}
++    };
++    for(auto &e:entries)if(!strcmp(key,e.key)){
++        if(label && *label && !strstr(UnicodeToAscii(label)," missing"))return label;
++        if(!*e.text)AsciiToUnicode(e.name,e.text);
++        return e.text;
++    }
++    return label;
++}
+ void
+ CMenuManager::DrawStandardMenus(bool activeScreen)
+ {
++	const bool themed=MoonlitSettings(m_nCurrScreen);
+ 	float nextYToUse = 0.0f; // III leftover, set but unused in VC
+ 	bool itemsAreSelectable = true;
+ 	CFont::SetBackgroundOff();
+@@ -964,12 +1000,21 @@
+ 	// Page name
+ 	if (aScreens[m_nCurrScreen].m_ScreenName[0] != '\0') {
+ 
+-		SET_FONT_FOR_MENU_HEADER
++		if(themed){
++            CFont::SetFontStyle(FONT_LOCALE(FONT_HEADING));CFont::SetPropOn();
++            CFont::SetCentreOff();CFont::SetRightJustifyOn();CFont::SetDropShadowPosition(1);
++            CFont::SetDropColor(CRGBA(30,15,42,240));CFont::SetColor(CRGBA(255,167,210,255));
++            CFont::SetScale(MENU_X(.80f),MENU_Y(1.24f));
++            CFont::PrintString(MENU_X_RIGHT_ALIGNED(38.f),MENU_Y(22.f),MoonlitOption(aScreens[m_nCurrScreen].m_ScreenName));
++            CFont::SetRightJustifyOff();
++        }else{
++        SET_FONT_FOR_MENU_HEADER
+ 		CFont::SetColor(CRGBA(30, 30, 30, FadeIn(255)));
+ 		CFont::PrintString(SCREEN_STRETCH_FROM_RIGHT(MENUHEADER_POS_X) - MENU_X(7.f), SCREEN_SCALE_Y(MENUHEADER_POS_Y + 7.f), TheText.Get(aScreens[m_nCurrScreen].m_ScreenName));
+ 
+ 		CFont::SetColor(CRGBA(HEADER_COLOR.r, HEADER_COLOR.g, HEADER_COLOR.b, FadeIn(255)));
+ 		CFont::PrintString(SCREEN_STRETCH_FROM_RIGHT(MENUHEADER_POS_X), SCREEN_SCALE_Y(MENUHEADER_POS_Y), TheText.Get(aScreens[m_nCurrScreen].m_ScreenName));
++	}
+ 	}
+ 
+ 	// Label
+@@ -1055,7 +1100,7 @@
+ 				CFont::SetScale(MENU_X(BIGTEXT_X_SCALE), MENU_Y(BIGTEXT_Y_SCALE));
+ 				CFont::SetDropShadowPosition(2);
+ 				CFont::SetDropColor(CRGBA(0, 0, 0, FadeIn(255)));
+-				CFont::SetColor(CRGBA(MENUOPTION_COLOR.r, MENUOPTION_COLOR.g, MENUOPTION_COLOR.b, FadeIn(255)));
++				CFont::SetColor(themed?CRGBA(255,246,255,255):CRGBA(MENUOPTION_COLOR.r, MENUOPTION_COLOR.g, MENUOPTION_COLOR.b, FadeIn(255)));
+ 			}
+ 			if (aScreens[m_nCurrScreen].m_aEntries[i].m_Align == MENUALIGN_LEFT) {
+ 				CFont::SetCentreOff();
+@@ -1104,7 +1149,7 @@
+ 						leftText = TheText.Get(gString);
+ 					}
+ 				} else {
+-					leftText = TheText.Get(aScreens[m_nCurrScreen].m_aEntries[i].m_EntryName);
++					leftText = MoonlitOption(aScreens[m_nCurrScreen].m_aEntries[i].m_EntryName);
+ 				}
+ 
+ 				if (m_nPrefsAudio3DProviderIndex == NO_AUDIO_PROVIDER) {
+@@ -1163,7 +1208,7 @@
+ #else
+ 					switch (m_PrefsUseWideScreen) {
+ 					case AR_AUTO:
+-						rightText = TheText.Get("FEM_AUT");
++						rightText = MoonlitOption("FEM_AUT");
+ 						break;
+ 					case AR_4_3:
+ 						sprintf(asciiTemp, "4:3");
+@@ -1327,7 +1372,7 @@
+ 						if (option.m_CFOSelect->displayedValue >= option.m_CFOSelect->numRightTexts || option.m_CFOSelect->displayedValue < 0)
+ 							option.m_CFOSelect->displayedValue = 0;
+ 
+-						rightText = TheText.Get(option.m_CFOSelect->rightTexts[option.m_CFOSelect->displayedValue]);
++						rightText = MoonlitOption(option.m_CFOSelect->rightTexts[option.m_CFOSelect->displayedValue]);
+ 
+ 					} else if (option.m_Action == MENUACTION_CFO_DYNAMIC) {
+ 						if (option.m_CFODynamic->drawFunc) {
+@@ -1341,8 +1386,15 @@
+ #endif
+ 				}
+ 
+-				// Highlight trapezoid
+-				if (activeScreen && i == m_nCurrOption && itemsAreSelectable && section == 0) {
++				// Keep the selectable row and slider hit zones in their original coordinates.
++                if(themed && activeScreen && i==m_nCurrOption && itemsAreSelectable && section==0){
++                    float y=MENU_Y(aScreens[m_nCurrScreen].m_aEntries[i].m_Y MINUS_SCROLL_OFFSET);
++                    float x=MENU_X_LEFT_ALIGNED(xMargin-10.f),right=MENU_X_RIGHT_ALIGNED(xMargin-10.f);
++                    CSprite2d::DrawRect(CRect(x,y,right,y+MENU_Y(22.f)),CRGBA(215,63,133,166));
++                    CSprite2d::DrawRect(CRect(x,y,x+MENU_X(3.f),y+MENU_Y(22.f)),CRGBA(164,249,168,255));
++                }
++                // Highlight trapezoid
++				if (!themed && activeScreen && i == m_nCurrOption && itemsAreSelectable && section == 0) {
+ 
+ 					int leftXMax, rightXMin;
+ 
+@@ -2296,6 +2348,7 @@
+     moonlitArt.Draw(CRect(W-artWidth,(H-artHeight)*.5f,W,(H+artHeight)*.5f),white);
+     // A quiet edge on narrow monitors keeps text legible over the illustration.
+     if(W/H<1.65f)CSprite2d::DrawRect(CRect(0,0,W*.4f,H),CRGBA(12,8,31,152));
++    if(!MoonlitSettings(page)){
+     auto strip=[&](int line,bool lit,float top,float width,int alpha){
+         float u=lit?.5f:0.f,v=line/32.f;
+         moonlitType.Draw(CRect(l.x,top,l.x+width,top+width*.125f),CRGBA(255,255,255,alpha),
+@@ -2364,6 +2417,7 @@
+     }
+     if(count==9){CFont::DrawFonts();FrontEndMenuManager.SetFrontEndRenderStates();}
+     if(count && !pause)strip(title>=12?8:27,title>=12?pause:true,H*.885f,l.width,210);
++    }
+     const float t=CTimer::GetTimeInMillisecondsPauseMode()*.001f;
+     auto glow=[&](float x,float y,float rx,float ry,CRGBA c){
+         float sx=artWidth/1672.f,sy=artHeight/941.f;
+@@ -2452,12 +2506,25 @@
+ 
+ 	SetFrontEndRenderStates();
+ 
+-	if(MoonlitPage(m_nCurrScreen) && moonlitArt.m_pTexture && moonlitType.m_pTexture){
++	if((MoonlitPage(m_nCurrScreen)||MoonlitSettings(m_nCurrScreen)) && moonlitArt.m_pTexture && moonlitType.m_pTexture){
+         // These pages replace the old sliding background and its fade timer.
+         m_nMenuFadeAlpha=255;
+         m_firstStartCounter=255;
+         bMenuChangeOngoing=false;
+         MoonlitDraw(m_nCurrScreen,m_nCurrOption);
++        if(MoonlitSettings(m_nCurrScreen)){
++            CSprite2d::DrawRect(CRect(0,0,SCREEN_WIDTH,SCREEN_HEIGHT),CRGBA(17,8,35,154));
++            CSprite2d::DrawRect(CRect(MENU_X_LEFT_ALIGNED(30.f),MENU_Y(56.f),MENU_X_RIGHT_ALIGNED(30.f),MENU_Y(57.f)),CRGBA(255,167,210,176));
++            if(playgroundLogo.m_pTexture){
++                auto *r=RwTextureGetRaster(playgroundLogo.m_pTexture);
++                float h=MENU_Y(46.f),width=h*RwRasterGetWidth(r)/RwRasterGetHeight(r);
++                float x=MENU_X_LEFT_ALIGNED(38.f);
++                playgroundLogo.Draw(CRect(x,MENU_Y(5.f),x+width,MENU_Y(5.f)+h),CRGBA(255,255,255,255));
++            }
++            if(m_nCurrScreen==MENUPAGE_SKIN_SELECT)DrawPlayerSetupScreen(true);
++            else DrawStandardMenus(true);
++            CFont::DrawFonts();SetFrontEndRenderStates();
++        }
+ #ifdef _WIN32
+         static bool notified=false;
+         if(!notified && m_nCurrScreen==MENUPAGE_START_MENU && getenv("LEAF_SPLASH_HANDOFF")){
+@@ -2633,7 +2700,7 @@
+ 	} else if (m_nMenuFadeAlpha > 255)
+ 		m_nMenuFadeAlpha = 255;
+ 
+-	if (!transitionCall && m_firstStartCounter == 255 && !(MoonlitPage(m_nPrevScreen) && moonlitArt.m_pTexture && moonlitType.m_pTexture)) {
++	if (!transitionCall && m_firstStartCounter == 255 && !((MoonlitPage(m_nPrevScreen)||MoonlitSettings(m_nPrevScreen)) && moonlitArt.m_pTexture && moonlitType.m_pTexture)) {
+ 		int actualAlpha = m_nMenuFadeAlpha;
+ 		if (actualAlpha < 255) {
+ 			int actualScreen = m_nCurrScreen;
+@@ -2803,7 +2870,7 @@
+ 		m_bSkinsEnumerated = true;
+ 	}
+ 	CSprite2d::DrawRect(CRect(MENU_X_LEFT_ALIGNED(PLAYERSETUP_LIST_LEFT), MENU_Y(PLAYERSETUP_LIST_TOP),
+-		MENU_X_RIGHT_ALIGNED(PLAYERSETUP_LIST_RIGHT), SCREEN_SCALE_FROM_BOTTOM(PLAYERSETUP_LIST_BOTTOM)), CRGBA(LIST_BACKGROUND_COLOR.r, LIST_BACKGROUND_COLOR.g, LIST_BACKGROUND_COLOR.b, FadeIn(LIST_BACKGROUND_COLOR.a)));
++		MENU_X_RIGHT_ALIGNED(PLAYERSETUP_LIST_RIGHT), SCREEN_SCALE_FROM_BOTTOM(PLAYERSETUP_LIST_BOTTOM)), CRGBA(42,24,62,190));
+ 
+ 	SET_FONT_FOR_MENU_HEADER
+ 	CFont::SetColor(CRGBA(30, 30, 30, FadeIn(255)));
