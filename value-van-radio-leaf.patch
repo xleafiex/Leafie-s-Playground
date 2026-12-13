@@ -1,0 +1,14 @@
+--- a/ValueVan.cpp
++++ b/ValueVan.cpp
+@@ -721,3 +721,11 @@
+  if(back<-limit)car->SetMoveSpeed(move+f*(-limit-back));
+  return true;
+ }
++
++// Report only our live cargo opening. The cabin doors stay native.
++extern "C" __declspec(dllexport) float LeafVanRadioAperture(CVehicle *vehicle,CVector *world){
++ if(!world||!vehicle||vehicle!=van.Get()||vehicle->GetStatus()==STATUS_WRECKED||
++    van.latch.open<=.005f)return 0.f;
++ *world=vehicle->GetMatrix()*CVector(0,Sill,(.95f-.353f)*VanScale);
++ return van.latch.open;
++}

@@ -282,3 +282,12 @@ the aim animation before first person, recorded 58 actual game frames
 through the writer, and played the resulting clip on the TV. The automated
 fixture used game-local test inputs; physical mouse operation and
 recorded game audio were not verified. No recorded clips are included.
+
+### Value Van rear radio
+
+Apply `value-van-radio-host.patch` after the headphone pedestrian patch and
+`value-van-radio-leaf.patch` to the matching local Value Van source
+(directory containing ValueVan.cpp). The rear cargo ramp now lets some
+radio out as it opens, fades on closure, and stays silent when shut.
+An isolated native test passed 122 opening and closing mixer samples
+with muted output. The two source patches preserve native cab-door radio.

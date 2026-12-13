@@ -1,0 +1,17 @@
+--- a/src/audio/DoorRadio.h
++++ b/src/audio/DoorRadio.h
+@@ -40,6 +40,14 @@
+   add(v->GetMatrix()*spot,1.f);
+  }else{
+   auto *a=(CAutomobile*)v;
++  // The custom rear ramp is not one of the four native door nodes.
++  // Resolve only for ValueVanBase::ModelId; never retain DLL pointers across reload.
++  if(v->GetModelIndex()==22992){
++   auto ramp=(float(*)(CVehicle*,CVector*))LeafMods::PackageExport("value-van","LeafVanRadioAperture");
++   CVector rear;
++   const float opening=ramp?ramp(v,&rear):0.f;
++   if(opening>.005f)add(rear,clamp(opening,0.f,1.f));
++  }
+   constexpr int nodes[]={CAR_DOOR_LF,CAR_DOOR_RF,CAR_DOOR_LR,CAR_DOOR_RR};
+   auto glass=(float(*)(CVehicle*,int))LeafMods::PackageExport("delorean","LeafVehicleWindowOpen");
+   for(int i=0;i<4;i++){
