@@ -1,0 +1,603 @@
+--- a/leaf-modules/delorean/Delorean.cpp
++++ b/leaf-modules/delorean/Delorean.cpp
+@@ -121,6 +121,7 @@
+ #include "../skateboard/Controls.h"
+ 
+ #include "DepartureWhite.h"
++#include "Explosion.h"
+ #include "RailWagon.h"
+ #include "../hoverboard/HoverStemMelee.h"
+ namespace {
+@@ -3081,6 +3082,8 @@
+ }
+ }
+ 
++#include "HandLamp.h"
++
+ // Steering plus Tab chooses an existing neighboring lane while stopped.
+  // Do not invent a link between separate tracks or risk switching levels.
+  enum class RailCouple { Main, Neighbor, NoRail, NoNeighbor, StopFirst, Occupied };
+@@ -3148,7 +3151,7 @@
+     // A subsequent menu spawn then takes the fresh road-mode path.
+     const auto failure=CWorld::Players[CWorld::PlayerInFocus].m_WBState;
+     if(failure==WBSTATE_WASTED || failure==WBSTATE_BUSTED){
+-        Lightning::Clear();
++        HandLamp::Clear();Lightning::Clear();
+         CancelRefuel();
+         RailWagon::Clear();
+         BoardCargo::Stop(true);
+@@ -3165,11 +3168,12 @@
+     const bool paused=FrontEndMenuManager.m_bMenuActive || CTimer::GetIsPaused();
+     DonorAudio::Update(&TheCamera.GetPosition().x,&TheCamera.GetForward().x,&TheCamera.GetUp().x,&source.x,paused,Bound(FrontEndMenuManager.m_PrefsSfxVolume/64.0f,0,1),
+         audioCar?&audioCar->GetRight().x:nil,audioCar?&audioCar->GetForward().x:nil,audioCar?&audioCar->GetUp().x:nil);
+-    if(!FindPlayerPed()) {CancelRefuel();return;}
++    if(!FindPlayerPed()) {HandLamp::Clear();CancelRefuel();return;}
+     if(paused) return;
+     BoardCargo::Tick();
+     UpdatePlutoniumCase(Car(),FindPlayerPed());
+     Lightning::Tick();
++    HandLamp::Tick();
+     presentDate=CClock::UsesRealCalendar() ? travelCalendar.UpdateNaturalDays(presentDate,CClock::GetNaturalCalendarDay()) : travelCalendar.Update(presentDate,CClock::GetHours());
+     UpdateHookDrops(CTimer::GetTimeStepInSeconds());
+     UpdateRemoteTransits();
+@@ -4048,7 +4052,7 @@
+ void Shutdown() {
+     RailWagon::Clear();
+     BoardCargo::Stop(true);
+-    Lightning::Clear();
++    HandLamp::Clear();Lightning::Clear();
+     ShutdownPlutoniumCase();
+     ShutdownRemote();
+     ShutdownHoverVolume();
+@@ -4072,7 +4076,7 @@
+     if(plasmaShader){plasmaShader->destroy();plasmaShader=nil;}
+     DestroyFireVolumeResources();
+ #ifdef RW_D3D11
+-    ShutdownColdSmoke();
++    NightGlass::Close();ShutdownColdSmoke();
+ #endif
+     if(fireTrailShader){fireTrailShader->destroy();fireTrailShader=nil;}
+     if(fireTrailTexture){RwTextureDestroy(fireTrailTexture);fireTrailTexture=nil;}
+@@ -4174,19 +4178,19 @@
+     return true;
+ }
+ }
+-extern "C" __declspec(dllexport) bool LeafPedPose(void *ped,bool apply) {return PlutoniumPedPose(static_cast<CPed*>(ped),apply)||RemotePedPose(static_cast<CPed*>(ped),apply)||HoodPedPose(static_cast<CPed*>(ped),apply)||DriverPedalPose(static_cast<CPed*>(ped),apply);}
++extern "C" __declspec(dllexport) bool LeafPedPose(void *ped,bool apply) {return HandLamp::Pose(static_cast<CPed*>(ped),apply)||PlutoniumPedPose(static_cast<CPed*>(ped),apply)||RemotePedPose(static_cast<CPed*>(ped),apply)||HoodPedPose(static_cast<CPed*>(ped),apply)||DriverPedalPose(static_cast<CPed*>(ped),apply);}
+ // Sampled by CasePreInput before the package update pass. Read-only, never consume or replay Tab.
+ extern "C" __declspec(dllexport) bool LeafCaseOwnsTab(){
+     return plutCase.claimed||plutCase.transferring||plutCase.returning||refueling;
+ }
+-extern "C" __declspec(dllexport) void LeafPreInput(){Lightning::Input();CasePreInput();RemotePreInput();if(!RemoteActive()&&!CaseHasHeldItem()&&!plutCase.transferring)HoodPreInput();}
++extern "C" __declspec(dllexport) void LeafPreInput(){HandLamp::Input();Lightning::Input();CasePreInput();RemotePreInput();if(!RemoteActive()&&!CaseHasHeldItem()&&!plutCase.transferring)HoodPreInput();}
+ extern "C" __declspec(dllexport) bool LeafVehicleControl(void *vehicle){
+     auto car=static_cast<CAutomobile*>(vehicle);
+     RemoteVehicleControl(car);
+     return HoodVehicleControl(car);
+ }
+ extern "C" __declspec(dllexport) bool LeafOwnsPedMovement(void *ped){return CaseOwnsPed(ped)||(RemoteActive() && ped==remote.ped)||(ped==hoodSeat.ped&&hoodSeat.ped);}
+-extern "C" __declspec(dllexport) bool LeafPedAttachment(void *ped){return DrawPlutoniumInHands(static_cast<CPed*>(ped))||Lightning::Draw(ped)||DrawRemote(static_cast<CPed*>(ped))||(ped==hoodSeat.ped&&hoodSeat.ped);}
++extern "C" __declspec(dllexport) bool LeafPedAttachment(void *ped){return HandLamp::Hand(ped)||DrawPlutoniumInHands(static_cast<CPed*>(ped))||Lightning::Draw(ped)||DrawRemote(static_cast<CPed*>(ped))||(ped==hoodSeat.ped&&hoodSeat.ped);}
+ extern "C" __declspec(dllexport) bool LeafPlayerControl(void *ped){return RemoteActive() && ped==remote.ped;}
+ extern "C" __declspec(dllexport) const LeafMod *LeafGetMod() { return &mod; }
+ extern "C" __declspec(dllexport) bool LeafAllowsVehicleBail(void *vehicle){return vehicle&&vehicle==Car()&&hover&&!cinematicTravel.active;}
+@@ -4218,7 +4222,7 @@
+ extern "C" __declspec(dllexport) bool LeafHoverboardCargoPose(int carRef,float *matrix12){
+     return BoardCargo::Pose(carRef,matrix12);
+ }
+-extern "C" __declspec(dllexport) bool LeafCanReload(){return !Lightning::active && !Lightning::owned && BoardCargo::action.ref<0 && !remote.active && !CaseHasHeldItem() && !plutCase.transferring && LeafReload::CanReloadVehicles([](int id){return id==Model;});}
++extern "C" __declspec(dllexport) bool LeafCanReload(){return RailWagon::rigs.empty()&&!HandLamp::held&&!HandLamp::flying&&!Lightning::active && !Lightning::owned && BoardCargo::action.ref<0 && !remote.active && !CaseHasHeldItem() && !plutCase.transferring && LeafReload::CanReloadVehicles([](int id){return id==Model;});}
+ extern "C" __declspec(dllexport) void LeafPrepareReload(){LeafReload::ClearVehicles([](int id){return id==Model;});}
+ // Optional read-only clock bridge for other removable Leaf packages.
+ extern "C" __declspec(dllexport) int LeafPresentYear() { return presentDate / 10000; }
+@@ -4245,7 +4249,7 @@
+     // Drawing it before the vehicle pass let later car draws overwrite it,
+     // making the dome appear to jump behind the car as the view changed.
+     // Keep Z testing: only genuinely nearer body/world surfaces occlude it.
+-    if(stage==LEAF_WORLD_END) { RailWagon::Draw(); DrawPlutoniumWorld(); DrawPennant(); DrawHoverVolume(Car()); DrawHoodHarness(); DrawWormhole(); DrawLightBeams(); DrawDoorIceBreak(); DrawSurfaceBeads(); DrawThawDrops(); DrawTravelArcs(); DrawHoodboxEffects(); DrawWheelPlasma(); DrawFireTrails(); DrawImplosion();
++    if(stage==LEAF_WORLD_END) { RailWagon::Draw(); HandLamp::World(); DrawPlutoniumWorld(); DrawPennant(); DrawHoverVolume(Car()); DrawHoodHarness(); DrawWormhole(); DrawLightBeams(); DrawDoorIceBreak(); DrawSurfaceBeads(); DrawThawDrops(); DrawTravelArcs(); DrawHoodboxEffects(); DrawWheelPlasma(); DrawFireTrails(); DrawImplosion();
+ #ifdef RW_D3D11
+         DrawColdSmoke();
+         if(remote.active && remote.view==2 && !cinematicTravel.active)DrawRemote(remote.ped);
+@@ -4261,7 +4265,14 @@
+ 
+ 
+ extern "C" __declspec(dllexport) bool LeafSpawnChoice(int choice){
+- if(choice==103)return Lightning::Give();
++ if(choice==117||choice==118){
++  CTrain::InitTrains();
++  bool ok=RailWagon::Spawn(nullptr,root+"/assets/rail-wagon",true,true,choice==118);
++  Help(ok?"Hold Tab beside the rail feet to clear the stagecoach.":"Stand near a clear straight track with room for the stagecoach.");
++  return ok;
++ }
++ if(choice==119)return HandLamp::Give();
++ if(choice==103)return !HandLamp::held&&Lightning::Give();
+  if(Lightning::active||(choice==3&&Lightning::owned))return false;
+  if(choice>=100&&choice<=102){pennantMode=choice-100;Help(pennantMode==1?"Pennant tied to rear-right hover strut.":pennantMode==2?"Pennant tied around the interior steering column.":"Pennant hidden.");return true;}
+  if(choice<0 || choice>7)return false;
+--- a/leaf-modules/delorean/RailWagon.h
++++ b/leaf-modules/delorean/RailWagon.h
+@@ -1,15 +1,29 @@
+ #pragma once
+-// Private DeLorean rail-loading prop. Only an explicit railroad spawn can allocate
++// Explicit rail car and open stagecoach menu actions can allocate
+ // one; ordinary rail couplings, time-jump arrivals and replay cars do not.
+ #include <fstream>
+ #include <memory>
+ #include "../horses/HorseRender.h"
++#include "NightGlass.h"
+ namespace RailWagon {
+ constexpr float deck=1.012f, tip=-4.80f, hinge=-.57f, nose=3.21f;
+ struct Skin : GunHorse::Skin {
+  bool Load(const std::vector<uint8_t> &b){return LoadFormat(b,"RWS1",3);}
+ };
++static const GunHorse::HorseTeamApi *Team(){
++ auto get=(GunHorse::HorseTeamApiFunction)LeafMods::PackageExport("horses","LeafHorseTeamApi");
++ auto api=get?get(GunHorse::HorseTeamAbi):nullptr;
++ return api&&api->abi==GunHorse::HorseTeamAbi&&api->size==sizeof(*api)&&api->create&&api->update&&api->remove&&api->entity?api:nullptr;
++}
+ struct Rig {
++ uint64_t team[2]={};
++ std::vector<GunHorse::Pose> pair;
++ GunHorse::Pose hitch{};
++ void Unhitch(){
++  if(team[0])if(auto api=Team())api->remove(2,team);
++  team[0]=team[1]=0;pair.clear();
++ }
++
+  int ref=-1,route=-1,area=0,level=0;
+  CVector origin,forward,right,up;
+  float applied=-1.f,ride=.55f,front=1.3526f,rear=-1.2964f,y=.15f,t=0.f,roll=0.f,alpha=1.f,holdSeconds=0.f;
+@@ -36,6 +50,7 @@
+ 
+ static float Smooth(float a){a=std::clamp(a,0.f,1.f);return a*a*(3.f-2.f*a);}
+ static CAutomobile *CarFor(const Rig &w){
++ if(w.ref<0)return nullptr;
+  CVehicle *v=CPools::GetVehicle(w.ref);
+  return v&&v->IsCar()?static_cast<CAutomobile*>(v):nullptr;
+ }
+@@ -49,7 +64,7 @@
+  if(couple && CTrain::AlignVehicleToTrack(car,1.9f,w.route))LeafMods::SetRailWheelVehicle(car);
+ }
+ static void Clear(){
+- for(auto &w:rigs)if(Holds(*w))Release(*w,false);
++ for(auto &w:rigs){w->Unhitch();if(Holds(*w))Release(*w,false);}
+  rigs.clear();skin=Skin{};
+ }
+ static void PutCar(const Rig &w,CAutomobile &car){
+@@ -75,8 +90,47 @@
+  car.GetMatrix().UpdateRW();car.UpdateRwFrame();
+ }
+ 
+-static bool Spawn(CAutomobile *car,const std::string &folder,bool nearPlayer=false){
+- if(!car||rigs.size()>=8||Holding(car))return false;
++struct Support {
++ GunHorse::GroundContact Ground(GunHorse::Vec v,float above,float below){
++  CColPoint hit; CEntity *owner=nullptr;float level=0;
++  if(!CWorld::ProcessVerticalLine(CVector(v.x,v.y,v.z+above),v.z-below,hit,owner,true,false,false,true,true,false,nil)
++     ||std::abs(hit.point.z-(v.z-2.92f))>.68f)return {};
++  if(CWaterLevel::GetWaterLevelNoWaves(v.x,v.y,v.z+above,&level)&&level>hit.point.z+.02f)return {};
++  return {true,false,{hit.point.x,hit.point.y,hit.point.z},{hit.normal.x,hit.normal.y,hit.normal.z}};
++ }
++};
++static bool Hitch(Rig &w){
++ auto api=Team();if(!api)return false;
++ auto vec=[](CVector v){return GunHorse::Vec{v.x,v.y,v.z};};
++ w.hitch={vec(w.origin+w.forward*3.12f+w.up*.92f),GunHorse::BasisQuaternion(vec(w.right),vec(w.forward),vec(w.up))};
++ Support land;
++ if(!GunWagon::PlaceTeam(w.hitch,2,GunHorse::Inches(160),land,w.pair))return false;
++ for(const auto &horse:w.pair)for(float y:{-.55f,.55f}){
++  auto v=horse.position+GunHorse::Rotate(horse.rotation,{0,y,.9f});
++  if(CWorld::TestSphereAgainstWorld(CVector(v.x,v.y,v.z),.36f,nil,true,true,true,true,true,false))return false;
++ }
++ const int breeds[]={0,2};
++ return api->create(2,breeds,w.pair.data(),w.area,w.team);
++}
++static bool Night(){return CClock::GetHours()>=19||CClock::GetHours()<6;}
++static bool Globe(size_t,const GunHorse::Part &part,rw::Atomic *atom,const rw::Matrix&world,float opacity,void*){
++ if(part.texture!="wagon_08")return false;
++ if(NightGlass::Draw(part,world,opacity,Night(),true))return true;
++ auto mat=atom->geometry->matList.materials[0];
++ if(!Night()){mat->color.red=27;mat->color.green=34;mat->color.blue=47;}
++ return false; // RenderModel restores the original tint after drawing this part.
++}
++static void Light(const Rig &w){
++ if(!Night()||!FindPlayerPed()||FindPlayerPed()->m_area!=w.area)return;
++ CVector at=w.origin+w.up*(railHead+1.325f)+w.forward*2.793f+w.right*.831f;
++ if((at-TheCamera.GetPosition()).MagnitudeSqr()>65.f*65.f)return;
++ float glow=w.alpha*(.94f+.04f*std::sin(w.t*7.3f)+.02f*std::sin(w.t*12.1f));
++ CPointLights::AddLight(CPointLights::LIGHT_POINT,at,CVector(0,0,0),4.4f,glow,.51f*glow,.12f*glow,CPointLights::FOG_NONE,false);
++ CCoronas::RegisterCorona((uint32)(uintptr)&w,255,169,59,(uint8)(39*glow),at,.14f,52.f,gpCoronaTexture[0],CCoronas::TYPE_NORMAL,
++  CCoronas::REFLECTION_OFF,CCoronas::LOSCHECK_ON,CCoronas::STREAK_OFF,0.f,true,.12f);
++}
++static bool Spawn(CAutomobile *car,const std::string &folder,bool nearPlayer=false,bool standalone=false,bool horses=false){
++ if((!car&&!standalone)||rigs.size()>=8||Holding(car))return false;
+  CTrain::RailPose pose;
+  // A distant "nearest" rail is still useful for the old spawn action but
+  // shouldn't create a launcher at a random location miles away.
+@@ -84,7 +138,13 @@
+  // On a fresh menu spawn the normal spawn point is six metres to the
+  // side of the player, which can put the car on the wrong track. Put the
+  // front shelf just behind a player standing directly on the line.
+- if(nearPlayer && CTrain::FindNearestRailPose(FindPlayerCoors(),2.0f,playerPose)){
++ if(standalone){
++  if(!FindPlayerPed()||!CTrain::FindNearestRailPose(FindPlayerCoors(),12.f,playerPose))return false;
++  // Keep the caller outside the shafts and away from the team.
++  const float offset=horses?7.65f:4.05f;
++  if(!CTrain::FindNearestRailPose(playerPose.position-playerPose.forward*offset,.35f,pose,playerPose.route)
++     ||pose.route!=playerPose.route)return false;
++ }else if(nearPlayer && CTrain::FindNearestRailPose(FindPlayerCoors(),2.0f,playerPose)){
+   if(!CTrain::FindNearestRailPose(playerPose.position-playerPose.forward*4.05f,.35f,pose,playerPose.route)
+      ||pose.route!=playerPose.route)return false;
+  }else if(!CTrain::FindNearestRailPose(car->GetPosition(),2.0f,pose))return false;
+@@ -92,7 +152,7 @@
+  w->origin=pose.position;w->forward=pose.forward;w->right=CrossProduct(w->forward,CVector(0,0,1));
+  if(w->right.MagnitudeSqr()<.001f)return false;
+  w->right.Normalise();w->up=CrossProduct(w->right,w->forward);
+- w->route=pose.route; w->area=car->m_area;w->level=CGame::currLevel;
++ w->route=pose.route; w->area=standalone?FindPlayerPed()->m_area:car->m_area;w->level=CGame::currLevel;
+  // Original set used a straight section. Refuse switches/bends where either
+  // plank or the rail-wheel handoff would visibly miss the rail.
+  for(float y=-7.70f;y<=nose;y+=.25f){
+@@ -108,7 +168,7 @@
+     ||contact.point.z>at.z+.40f)return false;
+  }
+  for(const auto &other:rigs)if(other->level==w->level&&other->area==w->area&&
+-   (other->origin-w->origin).MagnitudeSqr()<69.f)return false;
++   (other->origin-w->origin).MagnitudeSqr()<((horses||other->team[0])?148.f:69.f))return false;
+  if(skin.parts.empty()){
+   std::ifstream f(folder+"/wagon.mesh",std::ios::binary|std::ios::ate);
+   if(!f)return false;
+@@ -117,6 +177,10 @@
+   if(!f.read(reinterpret_cast<char*>(bytes.data()),n)||!skin.Load(bytes))return false;
+  }
+  if(!w->mesh.Create(skin,folder))return false;
++ if(standalone){
++  if(horses&&!Hitch(*w))return false;
++  w->phase=Rig::Empty;rigs.push_back(std::move(w));return true;
++ }
+  const auto oldPosition=car->GetPosition();
+  car->SetPosition(pose.position);
+  if(!CTrain::AlignVehicleToTrack(car,2.0f,pose.route)){car->SetPosition(oldPosition);return false;}
+@@ -149,7 +213,7 @@
+  const float dt=std::clamp(CTimer::GetTimeStepInSeconds(),0.f,.08f);
+  for(auto it=rigs.begin();it!=rigs.end();){
+   auto &w=**it;
+-  if(w.level!=CGame::currLevel){if(Holds(w))Release(w,false);it=rigs.erase(it);continue;}
++  if(w.level!=CGame::currLevel){w.Unhitch();if(Holds(w))Release(w,false);it=rigs.erase(it);continue;}
+   auto car=CarFor(w);
+   if(Holds(w)&&(!car||car->GetStatus()==STATUS_WRECKED||car->m_area!=w.area)){
+    Release(w,false);w.phase=Rig::Empty;w.pressed=false;
+@@ -187,7 +251,12 @@
+   }
+   if(w.phase==Rig::Fading){
+    w.alpha=1.f-Smooth(w.t/.55f);
+-   if(w.alpha<=.001f){it=rigs.erase(it);continue;}
++   if(w.alpha<=.001f){w.Unhitch();it=rigs.erase(it);continue;}
++  }
++  Light(w);
++  if(w.team[0]){
++   auto api=Team();const float speeds[2]={};
++   if(!api||!api->entity(w.team[0])||!api->entity(w.team[1])||!api->update(2,w.team,w.pair.data(),speeds,dt))w.Unhitch();
+   }
+   ++it;
+  }
+@@ -216,7 +285,11 @@
+    }
+    if(w.mesh.SetPose(bones))w.applied=t;
+   }
+-  w.mesh.Draw(w.alpha);
++  w.mesh.Draw(w.alpha,Globe);
++  if(w.team[0]&&w.alpha>.1f){
++   GunHorse::LeadMesh lines;
++   if(GunHorse::TeamTraces(lines,w.hitch,w.pair))GunHorse::DrawHarness(lines);
++  }
+  }
+ }
+ } // namespace RailWagon
+--- /dev/null
++++ b/leaf-modules/delorean/HandLamp.h
+@@ -0,0 +1,185 @@
++#pragma once
++// Private, single-use prop. Render the user's existing Night Wagon lamp and
++// never mutate any wagon material or any inventory entry.
++namespace HandLamp {
++static GunHorse::RenderModel model;
++static HoverStemMelee::State grip;
++static bool held=false,down=false,aim=false,flying=false;
++static int area=-1,level=-1,owner=-1;
++static float lift=0,wind=0,age=0;
++static CVector center,velocity,tilt,angular,lastVelocity;
++static bool Load(){
++    if(model.Clump())return true;
++    const auto folder=root+"/assets/rail-wagon";
++    std::ifstream f(folder+"/wagon.mesh",std::ios::binary|std::ios::ate);
++    if(!f)return false;
++    const auto n=f.tellg();
++    if(n<128||n>16777216)return false;
++    std::vector<uint8_t> bytes(size_t(n),0);
++    RailWagon::Skin source;
++    f.seekg(0);if(!f.read(reinterpret_cast<char*>(bytes.data()),n)||!source.Load(bytes))return false;
++    GunHorse::Skin lamp;
++    lamp.bones=source.bones;
++    // build_model.py's shelf lamp, separated at triangle boundaries. Rotate
++    // the leaning wire bail upright about its rivets for a hanging grip.
++    for(auto &part:source.parts){
++        if(part.texture!="wagon_00"&&part.texture!="wagon_06"&&part.texture!="wagon_08")continue;
++        GunHorse::Part out;out.texture=part.texture;out.flags=part.flags;out.alphaCutoff=part.alphaCutoff;
++        std::vector<int> ids(part.vertices.size(),-1);
++        for(size_t j=0;j<ids.size();++j){
++            auto v=part.vertices[j];auto &a=v.position;
++            if(a.x<.74f||a.x>.91f||a.y<2.69f||a.y>2.89f||a.z<1.1899f||a.z>1.53f)continue;
++            a.x-=.831f;a.y-=2.793f;a.z-=1.325f;
++            if(part.texture=="wagon_06"&&a.z>.068f&&
++               fabsf(.824f*a.x+.567f*(a.z-.072f))<.0035f&&
++               (a.x<-.003f||fabsf(a.y)>.079f)){
++                auto turn=[](auto &b){float x=b.x;b.x=.824f*x+.567f*b.z;b.z=.824f*b.z-.567f*x;};
++                a.z-=.072f;turn(a);a.z+=.072f;turn(v.normal);
++            }
++            ids[j]=int(out.vertices.size());out.vertices.push_back(v);
++        }
++        for(size_t i=0;i<part.indices.size();i+=3){
++            const auto q=&part.indices[i];
++            if(ids[q[0]]>=0&&ids[q[1]]>=0&&ids[q[2]]>=0)
++                for(int k=0;k<3;k++)out.indices.push_back(ids[q[k]]);
++        }
++        if(!out.indices.empty())lamp.parts.push_back(std::move(out));
++    }
++    return lamp.parts.size()==3&&model.Create(lamp,folder);
++}
++static void Clear(bool restore=false){
++    grip.Unequip(restore);held=flying=aim=false;wind=lift=age=0;owner=-1;model.Clear();
++}
++static bool Blocked(){return Lightning::active||Lightning::owned||Lightning::Busy();}
++static bool Give(){
++    auto p=FindPlayerPed();
++    if(!enabled||flying||Blocked()||!CaseQuietPed(p)||!Load()||!grip.Equip(p))return false;
++    held=down=true;aim=false;wind=lift=0;area=CGame::currArea;level=CGame::currLevel;
++    owner=CPools::GetPedRef(p);center=p->GetPosition();tilt=angular=CVector(0,0,0);
++    lastVelocity=p->GetMoveSpeed();Help("Lantern: aim to raise, fire to throw. Cycle weapons to put away.");
++    return true;
++}
++static void Input(){
++    if(!held)return;
++    auto p=FindPlayerPed();auto pad=CPad::GetPad(0);
++    if(!grip.ShouldDraw(p)||p->m_nSelectedWepSlot!=0||Blocked()){Clear();return;}
++    if(!pad||pad->ArePlayerControlsDisabled()||LeafMods::SpawnMenuOpen()||CTimer::GetIsPaused()||FrontEndMenuManager.m_bMenuActive){down=true;aim=false;return;}
++    if(pad->CycleWeaponLeftJustDown()||pad->CycleWeaponRightJustDown()){Clear(false);return;}
++    const bool fire=pad->GetWeapon()!=0;aim=pad->GetTarget();
++    if(!down&&fire&&wind==0&&p->bIsStanding&&p->IsPedInControl())wind=.001f;
++    down=fire;
++#ifdef DETECT_PAD_INPUT_SWITCH
++    const int mode=CPad::IsAffectedByController ? pad->GetMode() : 0;
++#else
++    const int mode=pad->GetMode();
++#endif
++    auto &s=pad->NewState;
++    if(mode==3){s.LeftShoulder1=0;s.RightShoulder1=0;}
++    else {s.RightShoulder1=0;if(mode==2)s.Cross=0;else s.Circle=0;}
++}
++static CVector Up(){
++    CVector n=tilt+CVector(0,0,1);n.Normalise();return n;
++}
++static CVector Reach(CPed *p){
++    const float toss=RailWagon::Smooth((wind-.12f)/.18f);
++    return p->GetRight()*(.185f+.055f*lift-.097f*toss)+p->GetForward()*(.23f+.187f*lift+.175f*toss)
++      +CVector(0,0,-.413f+.377f*lift+.129f*sinf(PI*toss));
++}
++static bool Pose(CPed *p,bool apply){
++    if(!held||p!=FindPlayerPed()||!grip.ShouldDraw(FindPlayerPed())||Blocked())return false;
++    if(!apply)return true;
++    auto h=GetAnimHierarchyFromSkinClump(p->GetClump());if(!h||!h->matrices)return false;
++    if(lift>.001f){
++        const int head=RpHAnimIDGetIndex(h,5);
++        if(head>=0&&head<h->numNodes){
++            auto &m=h->matrices[head];
++            const CVector up=p->GetUp();const float a=-.16f*lift;
++            for(auto axis:{&m.right,&m.up,&m.at}){
++                CVector q(*axis);*axis=q*cosf(a)+CrossProduct(up,q)*sinf(a)+up*(DotProduct(up,q)*(1.f-cosf(a)));
++            }
++            RwMatrixUpdate(&m);
++        }
++    }
++    const int nodes[]={PED_UPPERARMR,PED_FOREARMR,PED_HANDR};
++    int ids[3];
++    for(int i=0;i<3;i++){
++        ids[i]=RpHAnimIDGetIndex(h,ConvertPedNode2BoneTag(nodes[i]));
++        if(ids[i]<0||ids[i]>=h->numNodes)return false;
++    }
++    auto &u=h->matrices[ids[0]],&l=h->matrices[ids[1]],&hand=h->matrices[ids[2]];
++    using V=DonorLegPose::V;
++    auto vec=[](RwV3d x){return V(x.x,x.y,x.z);};
++    auto a=vec(u.pos),b=vec(l.pos),c=vec(hand.pos);V elbow,wrist;
++    if(!DonorLegPose::Solve(a,b,c,a+vec(Reach(p)),vec(-p->GetUp()+p->GetRight()*.36f-p->GetForward()*.15f),elbow,wrist,true))return false;
++    auto orient=[&](RwMatrix &m,V from,V to){
++        for(auto x:{&m.right,&m.up,&m.at}){
++            auto y=DonorLegPose::Align(vec(*x),from,to);*x={y.x,y.y,y.z};
++        }
++        RwMatrixUpdate(&m);
++    };
++    const CMatrix before(&hand);
++    orient(u,b-a,elbow-a);orient(l,c-b,wrist-elbow);orient(hand,c-b,wrist-elbow);
++    l.pos={elbow.x,elbow.y,elbow.z};hand.pos={wrist.x,wrist.y,wrist.z};
++    RwMatrixUpdate(&l);RwMatrixUpdate(&hand);
++    const auto delta=CMatrix(&hand)*Invert(before);
++    for(int i=ids[2]+1;i<h->numNodes;i++)if(h->nodeInfo[i].id==25||h->nodeInfo[i].id==26){
++        CMatrix adjusted=delta*CMatrix(&h->matrices[i]);adjusted.CopyToRwMatrix(&h->matrices[i]);
++    }
++    auto fore=CVector(hand.pos)-CVector(l.pos);fore.Normalise();
++    center=CVector(hand.pos)+fore*.072f-Up()*.22f;
++    return true;
++}
++static void Draw(CVector forward){
++    const auto z=Up();auto x=CrossProduct(forward,z);x.Normalise();
++    auto y=CrossProduct(z,x);rw::Matrix m;
++    m.right={x.x,x.y,x.z};m.up={y.x,y.y,y.z};m.at={z.x,z.y,z.z};
++    m.pos={center.x,center.y,center.z};m.update();model.SetTransform(m);model.Draw(1.f,NightGlass::Hand);
++}
++static bool Hand(void *ped){
++    auto p=FindPlayerPed();
++    if(!held||p!=ped||!grip.ShouldDraw(p)||Blocked())return false;
++    Draw(p->GetForward());return true;
++}
++static void World(){if(flying)Draw(velocity);}
++static void Light(){
++    const float f=.95f+.038f*sinf(19.f*age)+.023f*sinf(37.f*age);
++    CPointLights::AddLight(CPointLights::LIGHT_POINT,center,CVector(0,0,0),4.35f,1.1f*f,.55f*f,.13f*f,CPointLights::FOG_NONE,false);
++    CCoronas::RegisterCorona((uint32)(uintptr)&model,255,180,68,uint8(28*f),center,.103f,32.f,gpCoronaTexture[0],CCoronas::TYPE_NORMAL,
++           CCoronas::REFLECTION_OFF,CCoronas::LOSCHECK_ON,CCoronas::STREAK_OFF,0.f,true,.075f);
++    if(gpShadowExplosionTex)CShadows::StoreShadowToBeRendered(SHADOWTYPE_ADDITIVE,gpShadowExplosionTex,&center,0,2.15f,2.15f,0,96,72,36,8,3.f,false,1.f,nil,true);
++}
++static void Tick(){
++    if(!held&&!flying)return;
++    auto p=FindPlayerPed();
++    if(!p||CPools::GetPed(owner)!=p||area!=CGame::currArea||level!=CGame::currLevel||
++       CReplay::IsPlayingBack()||CCutsceneMgr::IsRunning()||cinematicTravel.active){Clear();return;}
++    float dt=std::clamp(CTimer::GetTimeStepInSeconds(),0.f,.05f);age+=dt;
++    if(held){
++        if(!grip.ShouldDraw(p)||Blocked()){Clear();return;}
++        auto speed=p->GetMoveSpeed();auto impulse=(speed-lastVelocity)*13.f;lastVelocity=speed;impulse.z=0;
++        if(impulse.Magnitude()>2.f){impulse.Normalise();impulse*=2.f;}
++        const float previous=lift;
++        lift=std::clamp(lift+((aim||wind>0)?4.5f:-3.f)*dt,0.f,1.f);
++        angular+=impulse+p->GetForward()*((lift-previous)*2.8f);
++        angular-=(tilt*39.f+angular*4.6f)*dt;
++        tilt+=angular*dt;
++        if(tilt.Magnitude()>.43f){tilt.Normalise();tilt*=.43f;angular*=.5f;}
++        center=p->GetPosition()+p->GetRight()*.2f+CVector(0,0,.46f)+Reach(p)-Up()*.22f;
++        if(wind>0&&(wind+=dt)>=.3f){
++            velocity=p->GetForward()*8.f+CVector(0,0,3.2f);
++            flying=true;held=false;age=wind=0;grip.Unequip(true);
++        }
++    }else{
++        velocity.z-=13.f*dt;
++        CVector next=center+velocity*dt;
++        CColPoint cp;CEntity *hit=nullptr;
++        if(CWorld::ProcessLineOfSight(center,next,cp,hit,true,true,false,true,true,false)){
++            CExplosion::AddExplosion(nil,p,EXPLOSION_MOLOTOV,cp.point,0);
++            Clear();return;
++        }
++        if(age>6.f){Clear();return;}
++        center=next;
++    }
++    Light();
++}
++} // namespace HandLamp
+--- /dev/null
++++ b/leaf-modules/delorean/NightGlass.h
+@@ -0,0 +1,95 @@
++#pragma once
++// RWS1 material 08 is the glass alone. Draw a little light source inside,
++// then the actual blown globe over it. Neither pass writes depth.
++namespace NightGlass {
++#ifdef RW_D3D11
++static LeafD11::Effect *fx=nullptr;
++static bool attempted=false;
++static const char *source=R"GLSL(
++cbuffer Matrices:register(b0){float4x4 combined;float4x4 model;};
++cbuffer Lantern:register(b3){float4 eyeTime;float4 upOpacity;float4 centerLit;};
++struct In{float3 p:POSITION;float3 n:NORMAL;float4 c:COLOR;float2 uv:TEXCOORD0;};
++struct Out{float4 p:SV_Position;float3 q:TEXCOORD0;float3 n:TEXCOORD1;float2 uv:TEXCOORD2;};
++Out VS(In v){Out o;o.p=mul(combined,float4(v.p,1));o.q=v.p;o.n=v.n;o.uv=v.uv;return o;}
++float4 PS(Out i):SV_Target{
++ float t=eyeTime.w, flicker=.965+.035*sin(19*t)+.025*sin(31*t);
++ if(i.uv.y>=0){
++    float h=i.uv.y;
++    float x=i.uv.x-.19*h*h*sin(9*t+3*h)-.045*h*sin(16*t+8*h);
++    float v=h/flicker;
++    float width=.39*pow(saturate(1-v),.9)*smoothstep(-.05,.19,v);
++    float aa=min(.25,max(.024,fwidth(x)*.65));
++    float fire=(1-smoothstep(width-aa,width+aa,abs(x)))*(1-smoothstep(.72,.96,v));
++    float white=exp(-34*x*x-14*(v-.25)*(v-.25));
++    float3 rgb=lerp(float3(1,.35,.04),float3(1,.98,.76),white);
++    float halo=exp(-4*x*x-6*(h-.33)*(h-.33));
++    float a=saturate(fire+.42*halo)*smoothstep(0,.09,h)*(1-smoothstep(.86,1,h));
++    return float4(rgb,a*upOpacity.w);
++ }
++ float3 v=normalize(eyeTime.xyz-i.q),n=normalize(i.n);
++ float edge=1-abs(dot(v,n));
++ float rim=pow(saturate(edge),3);
++ float3 r=reflect(-v,n);
++ float height=dot(i.q-centerLit.xyz,upOpacity.xyz);
++ float soot=smoothstep(.021,.073,height)+.45*(1-smoothstep(-.06,-.036,height));
++ float sheen=pow(saturate(dot(r,normalize(float3(.3,-.7,.62)))),55)
++            +.65*pow(saturate(dot(r,normalize(float3(-.9,.45,.2)))),85);
++ float3 reflection=float3(.55,.69,.78)*(rim*.36+sheen);
++ float warm=exp(-520*(height+.023)*(height+.023))*centerLit.w*flicker;
++ float3 shade=float3(.04,.055,.06)+reflection+float3(.43,.16,.038)*warm;
++ float opacity=lerp(.40,.073,centerLit.w)+.39*rim+.17*soot+.44*sheen+.068*warm;
++ return float4(shade,upOpacity.w*saturate(opacity));
++}
++)GLSL";
++static void Close(){if(fx)fx->destroy();fx=nullptr;attempted=false;}
++static bool Draw(const GunHorse::Part &part,const rw::Matrix &world,float opacity,bool lit,bool wagon){
++    if(!rw::engine||!rw::engine->currentCamera||part.indices.size()>65529)return false;
++    if(!attempted){
++        attempted=true;auto e=new LeafD11::Effect;
++        if(e->open(source,"Night Wagon lantern glass",48))fx=e;
++        else {OutputDebugStringA(e->lastError().c_str());delete e;}
++    }
++    if(!fx)return false;
++    rw::V3d pivot=wagon?rw::makeV3d(.831f,2.793f,1.325f):rw::makeV3d(0,0,0),pos;
++    rw::V3d::transformPoints(&pos,&pivot,1,&world);
++    const auto eye=rw::engine->currentCamera->getFrame()->getLTM()->pos;
++    const CVector cp(pos),up(world.at);
++    CVector side=CrossProduct(up,CVector(eye)-cp);
++    if(side.MagnitudeSqr()<.000001f)side=CVector(world.right);
++    side.Normalise();
++    const float params[]={eye.x,eye.y,eye.z,float(CTimer::GetTimeInMilliseconds()%120000)*.001f,
++            up.x,up.y,up.z,opacity,pos.x,pos.y,pos.z,lit?1.f:0.f};
++    std::vector<rw::d3d::Im3DVertex> vertices;vertices.reserve(part.indices.size()+6);
++    if(lit){
++        const float corners[6][2]={{-1,0},{1,0},{1,1},{-1,0},{1,1},{-1,1}};
++        for(auto &corner:corners){
++            rw::d3d::Im3DVertex v={};v.u=corner[0];v.v=corner[1];
++            v.position=cp+side*(.039f*v.u)+up*(.106f*v.v-.056f);
++            v.normal=world.up;vertices.push_back(v);
++        }
++    }
++    for(auto idx:part.indices){
++        auto &s=part.vertices[idx];
++        rw::V3d p={s.position.x,s.position.y,s.position.z},n={s.normal.x,s.normal.y,s.normal.z};
++        rw::d3d::Im3DVertex v={};
++        rw::V3d::transformPoints(&v.position,&p,1,&world);
++        rw::V3d::transformVectors(&v.normal,&n,1,&world);
++        v.v=-1;vertices.push_back(v);
++    }
++    const int states[]={rw::VERTEXALPHA,rw::ZWRITEENABLE,rw::CULLMODE,rw::ALPHATESTFUNC,rw::SRCBLEND,rw::DESTBLEND};
++    uint32_t old[6];for(int i=0;i<6;++i)old[i]=rw::GetRenderState(states[i]);
++    rw::SetRenderState(rw::VERTEXALPHA,1);rw::SetRenderState(rw::ZWRITEENABLE,0);
++    rw::SetRenderState(rw::CULLMODE,rw::CULLNONE);rw::SetRenderState(rw::ALPHATESTFUNC,rw::ALPHAALWAYS);
++    rw::SetRenderState(rw::SRCBLEND,rw::BLENDSRCALPHA);rw::SetRenderState(rw::DESTBLEND,rw::BLENDINVSRCALPHA);
++    const bool ok=fx->draw(vertices.data(),unsigned(vertices.size()),params);
++    for(int i=0;i<6;++i)rw::SetRenderState(states[i],old[i]);
++    return ok;
++}
++#else
++static void Close(){}
++static bool Draw(const GunHorse::Part &,const rw::Matrix&,float,bool,bool){return false;}
++#endif
++static bool Hand(size_t,const GunHorse::Part &part,rw::Atomic*,const rw::Matrix &world,float opacity,void*){
++    return part.texture=="wagon_08"&&Draw(part,world,opacity,true,false);
++}
++}
+--- a/src/extras/debugmenu.cpp
++++ b/src/extras/debugmenu.cpp
+@@ -1570,6 +1570,8 @@
+     // Resolve after startup when IDE records, scripted packages & archives are available.
+     if(vehiclePagesReady||!CModelInfo::GetModelInfo(MI_LANDSTAL))return;
+     PlaygroundVehiclePages();
++    DebugMenuAddCmd(garagePages[5],"Open Stagecoach (Rail)",[](){LeafMods::SpawnFromPackage("delorean",117);});
++    DebugMenuAddCmd(garagePages[5],"Open Stagecoach (Rail + Horses)",[](){LeafMods::SpawnFromPackage("delorean",118);});
+     for(int id=0;id<MODELINFOSIZE;++id){
+         auto *base=CModelInfo::GetModelInfo(id);
+         if(!base||base->GetModelType()!=MITYPE_VEHICLE)continue;
+@@ -2228,6 +2230,8 @@
+ #ifdef LEAF_OPEN_WORLD
+     if(!strcmp(path,"Spawn|Weapons|Playground Weapons")&&!strcmp(name,"Walkman"))
+         DebugMenuAddCmd(path,"Lightning Hook",[](){LeafMods::SpawnFromPackage("delorean",103);});
++    if(!strcmp(path,"Spawn|Weapons|Playground Weapons")&&!strcmp(name,"Walkman"))
++        DebugMenuAddCmd(path,"Hand Lantern",[](){LeafMods::SpawnFromPackage("delorean",119);});
+     if(RemovePlaygroundDebugShortcut(name)) return nil;
+ #endif
+     Menu *m = findMenu(path);

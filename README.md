@@ -415,3 +415,17 @@ case interaction gets Tab priority. The seat swap waits for a fully
 closed or fully open ramp, then switches the chase camera to the
 new vehicle with a direct cut. Native tests used the Part I DeLorean
 and the Manana, and checked cancellation and occupied-cab rejection.
+
+
+### Open Stagecoach and lanterns
+
+Apply rail-wagon-lanterns.patch after delorean-case-tab-priority.patch
+and the current Debug Lightning Hook menu integration. Apply
+horse-team-world-coordinates.patch after horse-reins.patch. Rebuild
+the host and the DeLorean and horse modules. The wagon spawns on
+nearby stock rails and stays still with the rail feet locked, even
+when the team is attached. Hold Tab at the feet to remove the empty
+wagon; tap Tab beside a loaded wagon to release the DeLorean first.
+The handheld lantern has an inner flame, transparent glass, amber
+lighting, and the existing game fire effect on impact. No assets
+from other games are included.

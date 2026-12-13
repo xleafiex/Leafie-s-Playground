@@ -1,0 +1,81 @@
+--- a/leaf-modules/horses/HorseAssets.h
++++ b/leaf-modules/horses/HorseAssets.h
+@@ -46,6 +46,14 @@
+     float n=Dot(p.rotation,p.rotation);
+     return Finite(p.position)&&std::fabs(p.position.x)<10000&&std::fabs(p.position.y)<10000&&
+         std::fabs(p.position.z)<10000&&std::isfinite(n)&&std::fabs(n-1)<0.002f;
++}
++
++// World coordinates span multiple cities. Keep the tighter local mesh,
++// animation and bone limits in Valid; extend only XY for team world poses.
++inline bool ValidTeamPose(Pose p) {
++    if(!Finite(p.position)||std::fabs(p.position.x)>=32768.f||std::fabs(p.position.y)>=32768.f)return false;
++    p.position.x=p.position.y=0.f;
++    return Valid(p);
+ }
+ 
+ class Reader {
+--- a/leaf-modules/horses/Horses.cpp
++++ b/leaf-modules/horses/Horses.cpp
+@@ -1049,7 +1049,7 @@
+ bool CreateTeam(uint32_t count,const int *teamVariants,const Pose *poses,int area,uint64_t *handles){
+     if(!ready||!teamVariants||!poses||!handles||(count!=2&&count!=4&&count!=6)||actors.size()+count>32||
+         nextTeamHandle>UINT64_MAX-count)return false;
+-    for(uint32_t i=0;i<count;++i)if(!Valid(poses[i])||teamVariants[i]<0||teamVariants[i]>=int(ARRAY_SIZE(variants))||!ValidHorseStats(HorseStatsFor(teamVariants[i])))return false;
++    for(uint32_t i=0;i<count;++i)if(!ValidTeamPose(poses[i])||teamVariants[i]<0||teamVariants[i]>=int(ARRAY_SIZE(variants))||!ValidHorseStats(HorseStatsFor(teamVariants[i])))return false;
+     std::vector<std::unique_ptr<Actor>> created;
+     for(uint32_t i=0;i<count;++i){auto a=std::make_unique<Actor>();
+         const auto forward=Rotate(poses[i].rotation,{0,1,0});const float heading=std::atan2(-forward.x,forward.y);
+@@ -1066,7 +1066,7 @@
+     Actor *members[6]={};MotionPlayer animations[6];MoveState states[6];std::vector<Pose> skeletons[6];
+     for(uint32_t i=0;i<count;++i){
+         auto a=TeamActor(handles[i]);if(!a||a->health.Dead())continue;
+-        if(!Valid(poses[i])||!std::isfinite(speeds[i])||std::fabs(speeds[i])>40)return false;
++        if(!ValidTeamPose(poses[i])||!std::isfinite(speeds[i])||std::fabs(speeds[i])>40)return false;
+         for(uint32_t j=0;j<i;++j)if(members[j]==a)return false;
+         members[i]=a;states[i]=a->movement;states[i].position=poses[i].position;states[i].up=Rotate(poses[i].rotation,{0,0,1});
+         const auto forward=Rotate(poses[i].rotation,{0,1,0});states[i].heading=std::atan2(-forward.x,forward.y);
+--- a/leaf-modules/horses/HoofContacts.h
++++ b/leaf-modules/horses/HoofContacts.h
+@@ -19,7 +19,7 @@
+ // feet remain free. Original leg lengths, body/pelvis and boot twist are kept.
+ template<class World>bool FitHooves(const std::vector<Bone> &rig,std::vector<Pose> &pose,
+     Pose world,World &environment,HoofContactResult &result){
+-    if((rig.size()!=35&&rig.size()!=29)||pose.size()!=rig.size()||!Valid(world))return false;
++    if((rig.size()!=35&&rig.size()!=29)||pose.size()!=rig.size()||!ValidTeamPose(world))return false;
+     for(size_t i=0;i<rig.size();++i)if(!Valid(pose[i])||rig[i].parent<-1||rig[i].parent>=int(rig.size()))return false;
+     for(size_t i=0;i<rig.size();++i){int p=int(i),depth=0;
+         while(p>=0){if(++depth>int(rig.size()))return false;p=rig[size_t(p)].parent;}}
+--- a/leaf-modules/horses/HarnessLines.h
++++ b/leaf-modules/horses/HarnessLines.h
+@@ -19,8 +19,8 @@
+     return true;
+ }
+ inline bool TeamTraces(LeadMesh &mesh,const Pose &anchor,const std::vector<Pose> &horses,const bool *alive=nullptr){
+-    if(!Valid(anchor)||(horses.size()!=2&&horses.size()!=4&&horses.size()!=6))return false;
+-    for(const auto &pose:horses)if(!Valid(pose))return false;
++    if(!ValidTeamPose(anchor)||(horses.size()!=2&&horses.size()!=4&&horses.size()!=6))return false;
++    for(const auto &pose:horses)if(!ValidTeamPose(pose))return false;
+     LeadMesh result;
+     for(size_t row=0;row<horses.size()/2;++row){
+         if(alive&&(!alive[row*2]||!alive[row*2+1]))continue;
+--- a/leaf-modules/wagons/WagonTeam.h
++++ b/leaf-modules/wagons/WagonTeam.h
+@@ -13,7 +13,7 @@
+ };
+ template<class World>bool PlaceTeam(const Pose &hitchAnchor,unsigned count,float ropeLength,
+     World &world,std::vector<Pose> &out,const TeamProfile &p={}){
+-    if(!GunHorse::Valid(hitchAnchor)||(count!=2&&count!=4&&count!=6)||!std::isfinite(ropeLength))return false;
++    if(!GunHorse::ValidTeamPose(hitchAnchor)||(count!=2&&count!=4&&count!=6)||!std::isfinite(ropeLength))return false;
+     for(float v:{p.rowSpacing,p.columnOffset,p.ropeMin,p.ropeMax,p.horseAttachForward})if(!std::isfinite(v)||v<=0)return false;
+     if(p.ropeMin>p.ropeMax)return false;
+     ropeLength=std::clamp(ropeLength,p.ropeMin,p.ropeMax);
+@@ -34,7 +34,7 @@
+         if(GunHorse::Dot(tangent,tangent)<1e-6f)return false;
+         tangent=GunHorse::Normal(tangent);auto right=GunHorse::Normal(GunHorse::Cross(tangent,normal));
+         horse.position.z=ground.point.z;horse.rotation=GunHorse::BasisQuaternion(right,tangent,normal);
+-        if(!GunHorse::Valid(horse))return false;
++        if(!GunHorse::ValidTeamPose(horse))return false;
+         result.push_back(horse);
+     }
+     out=std::move(result);return true;
