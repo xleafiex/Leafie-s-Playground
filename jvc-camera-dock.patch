@@ -1,0 +1,199 @@
+--- a/leaf-modules/player/Player.cpp
++++ b/leaf-modules/player/Player.cpp
+@@ -100,7 +100,11 @@
+     std::wstring ext=name.substr(dot);std::transform(ext.begin(),ext.end(),ext.begin(),towlower);
+     return ext==L".mp4"||ext==L".m4v"||ext==L".mov"||ext==L".wmv"||ext==L".avi";
+ }
++bool cameraAtTV=false;
+ void FindVideos(){
++    using Held=bool(*)();
++    static const auto held=reinterpret_cast<Held>(GetProcAddress(GetModuleHandleW(nullptr),"LeafJvcEquipped"));
++    const bool camera=cameraAtTV||(held&&held());
+     videos.clear();
+     const char *storage=LeafMods::StorageDirectory();int n=MultiByteToWideChar(CP_UTF8,MB_ERR_INVALID_CHARS,storage,-1,nullptr,0);
+     if(n<=1)return;std::wstring root(n,0);MultiByteToWideChar(CP_UTF8,MB_ERR_INVALID_CHARS,storage,-1,&root[0],n);root.resize(n-1);
+@@ -118,6 +122,7 @@
+     if(search!=INVALID_HANDLE_VALUE){
+         do{
+             if(file.dwFileAttributes&(FILE_ATTRIBUTE_DIRECTORY|FILE_ATTRIBUTE_REPARSE_POINT))continue;
++            if(!camera&&!_wcsnicmp(file.cFileName,L"JVC-",4))continue;
+             if(VideoExtension(file.cFileName))videos.push_back(videoDirectory+L"\\"+file.cFileName);
+         }while(FindNextFileW(search,&file));
+         FindClose(search);
+@@ -453,8 +458,29 @@
+         Log("bound Ocean View TV model 4591 screen");return;
+     }
+ }
++// Top of the 4591 cabinet is 1.188 x .501 m. Place the local +Y-up
++// camcorder on the lid and face its long axis across the screen.
++bool DockCamera(CEntity *entity,bool draw){
++    using Dock=bool(*)(const CMatrix *,bool);
++    static const auto dock=reinterpret_cast<Dock>(GetProcAddress(GetModuleHandleW(nullptr),"LeafJvcDock"));
++    if(!dock)return false;
++    if(!entity){dock(nullptr,false);cameraAtTV=false;return false;}
++    const CVector left=entity->GetMatrix()*screenCorners[2],right=entity->GetMatrix()*screenCorners[3];
++    CVector x=right-left,up=left-entity->GetMatrix()*screenCorners[0];
++    if(x.MagnitudeSqr()<.01f||up.MagnitudeSqr()<.01f){dock(nullptr,false);cameraAtTV=false;return false;}
++    x.Normalise();up.Normalise();
++    CMatrix stand;stand.SetUnity();
++    stand.GetRight()=CrossProduct(up,x);
++    stand.GetForward()=up;
++    stand.GetUp()=x;
++    // Referenced vertices 1080..1536: base is 9.29228 mm above donor origin.
++    stand.GetPosition()=(left+right)*.5f+stand.GetRight()*.14f-up*.00929228f;
++    cameraAtTV=dock(&stand,draw);
++    return cameraAtTV;
++}
+ void ExitFocus(){
+     if(!focused)return;
++    DockCamera(nullptr,false);
+     CPad::GetPad(0)->SetEnablePlayerControls(controlMask);
+     TheCamera.bLeafArcadeShoulder=false;
+     focused=false;shoulder=false;showVolume=false;
+@@ -487,11 +513,18 @@
+     const CVector center=ScreenCenter(entity);
+     if(!powered || !playing || !reader){
+         focusPosition=center;powered=true;playing=true;
++        using Held=bool(*)();
++        auto held=reinterpret_cast<Held>(GetProcAddress(GetModuleHandleW(nullptr),"LeafJvcEquipped"));
++        if(held&&held()){
++            auto jvc=std::find_if(videos.rbegin(),videos.rend(),[](const std::wstring &v){return v.find(L"\\JVC-")!=std::wstring::npos;});
++            if(jvc!=videos.rend())std::rotate(videos.begin(),jvc.base()-1,videos.end());
++        }
+         size_t next=0;
+         while(next<videos.size() && !OpenVideo(next,0))++next;
+         if(next==videos.size()){PowerOff();return;}
+     }else focusPosition=center;
+     RestoreScreen();BindScreen();
++    if(DockCamera(entity,false))Log("JVC docked on TV");
+     focused=true;shoulder=true;pad->SetDisablePlayerControls(controlMask);
+     Log("TV focused in shoulder view");
+ }
+@@ -522,6 +555,9 @@
+         CPad::OldKeyState.TAB=CPad::NewKeyState.TAB;
+         if(wasConsumed)return;
+         if(focused){ExitFocus();Log("left TV controls; playback continues");return;}
++        using Held=bool(*)();
++        auto held=reinterpret_cast<Held>(GetProcAddress(GetModuleHandleW(nullptr),"LeafJvcEquipped"));
++        if(held&&held()&&powered)PowerOff();
+         FocusTV(Closest(interactRange),pad);return;
+     }
+     if(tabTracked)return;
+@@ -557,6 +593,7 @@
+     if(!ped||!entity){if(playing){playhead+=(now-clockBase)*10000LL;playing=false;StopAudio();}ExitFocus();return;}
+     const float distance=(ped->GetPosition()-focusPosition).Magnitude();
+     if(focused){
++        if(cameraAtTV&&!DockCamera(entity,false)){PowerOff();return;}
+         if(distance>interactRange+1.f)ExitFocus();
+         else if(shoulder)UpdateShoulder(entity,ped);
+     }
+@@ -745,6 +782,6 @@
+ extern "C" __declspec(dllexport) void LeafLateDraw(){DrawLate();}
+ extern "C" __declspec(dllexport) bool LeafRenderPass(uint32_t stage){
+     if(stage==LEAF_POST_EFFECTS)JvcVideo::capture.render();
+-    if(stage==LEAF_WORLD_END){DrawVideoOnScreen();DrawScreenGlow();}
++    if(stage==LEAF_WORLD_END){if(cameraAtTV&&focused&&shoulder&&!FrontEndMenuManager.m_bMenuActive)DockCamera(FindAt(focusPosition,1.f),true);DrawVideoOnScreen();DrawScreenGlow();}
+     return false;
+ }
+--- a/work/playground-update/Jvc.inc
++++ b/work/playground-update/Jvc.inc
+@@ -6,6 +6,8 @@
+ #include <string>
+ namespace LeafMods { std::string JvcFolder(); }
+ namespace {
++bool jvcDocked=false;
++int jvcDockModel=-1;
+ CPed *jvcOwner=nullptr;
+ int jvcSlot=-1, jvcTxd=-1;
+ RpClump *jvcClump=nullptr;
+@@ -53,7 +55,24 @@
+ }
+ extern "C" __declspec(dllexport) bool LeafJvcEquipped(){
+     auto p=FindPlayerPed();
+-    return p&&jvcHeld(p)&&!p->InVehicle();
++    return !jvcDocked&&p&&jvcHeld(p)&&!p->InVehicle();
++}
++// The TV leaf owns the dock only while in control. Never retain the entity.
++extern "C" __declspec(dllexport) bool LeafJvcDock(const CMatrix *stand,bool draw){
++    if(!stand){jvcDocked=false;jvcDockModel=-1;return false;}
++    CPlayerPed *p=FindPlayerPed();
++    if(!p||p->InVehicle()||!jvcHeld(p)||(jvcDocked&&jvcDockModel!=p->GetModelIndex())){
++        jvcDocked=false;jvcDockModel=-1;return false;
++    }
++    jvcDockModel=p->GetModelIndex();
++    jvcDocked=true;
++    if(draw){
++        auto frame=RpClumpGetFrame(jvcClump);
++        CMatrix pose(RwFrameGetMatrix(frame),false);
++        pose=*stand;pose.UpdateRW();
++        RwFrameUpdateObjects(frame);RpClumpRender(jvcClump);
++    }
++    return true;
+ }
+ void GrantJvc(){
+     auto p=FindPlayerPed();
+@@ -76,6 +95,7 @@
+ }
+ bool DrawJvc(void *ped){
+     if(!jvcHeld(ped)||!jvcOwner->m_pWeaponModel)return false;
++    if(jvcDocked)return true;
+     auto h=GetAnimHierarchyFromSkinClump(jvcOwner->GetClump());
+     if(!h)return false;
+     int i=RpHAnimIDGetIndex(h,BONE_r_hand);
+@@ -91,6 +111,7 @@
+     return true;
+ }
+ void ShutdownJvc(){
++    jvcDocked=false;jvcDockModel=-1;
+     jvcOwner=nullptr;jvcSlot=-1;
+     if(jvcClump)RpClumpDestroy(jvcClump);
+     if(jvcIcon)RwTextureDestroy(jvcIcon);
+--- a/work/playground-update/StoriesGrant.cpp
++++ b/work/playground-update/StoriesGrant.cpp
+@@ -96,11 +96,11 @@
+ 
+ #include "Jvc.inc"
+ void RegisterStoriesWeaponMenus(){
+-    DebugMenuAddCmd("Spawn|Weapons","JVC Video Camera",GrantJvc);
++    DebugMenuAddCmd("Spawn|Weapons|Playground Weapons","JVC Video Camera",GrantJvc);
+     Add<sizeof(roster)/sizeof(roster[0])>::run();
+ }
+ void ForgetStoriesGrant(CPed* p,int slot){
+-    if(jvcOwner==p && (slot<0||slot==jvcSlot)){jvcOwner=nullptr;jvcSlot=-1;}
++    if(jvcOwner==p && (slot<0||slot==jvcSlot)){jvcDocked=false;jvcDockModel=-1;jvcOwner=nullptr;jvcSlot=-1;}
+     if(owner!=p)return;
+     if(slot>=0&&slot<TOTAL_WEAPON_SLOTS){selected[slot]=nullptr;return;}
+     for(auto &entry:selected)entry=nullptr;
+--- a/src/render/Hud.cpp
++++ b/src/render/Hud.cpp
+@@ -1,4 +1,7 @@
+ #include "common.h"
++#ifdef LEAF_OPEN_WORLD
++extern "C" bool LeafJvcEquipped();
++#endif
+ #include "PastSelves.h"
+ 
+ #include "Camera.h"
+@@ -338,7 +341,11 @@
+ 						yOffset = SCREEN_SCALE_Y(192.0f);
+ 					}
+ 
+-					rect.left = SCREEN_WIDTH/2 - xOffset;
++					#ifdef LEAF_OPEN_WORLD
++                    if(sprite!=HUD_VIEWFINDER||!LeafJvcEquipped())
++#endif
++                    {
++                    rect.left = SCREEN_WIDTH/2 - xOffset;
+ 					rect.top = SCREEN_HEIGHT/2 - yOffset;
+ 					rect.right = SCREEN_WIDTH/2;
+ 					rect.bottom = SCREEN_HEIGHT/2;
+@@ -366,7 +373,8 @@
+ 					Sprites[sprite].Draw(CRect(rect), CRGBA(255, 255, 255, 255),
+ 						0.99f, 0.99f,  0.01f, 0.99f,  0.99f, 0.01f,  0.01f, 0.01f);
+ 
+-					CVector dotPos;
++					}
++                    CVector dotPos;
+ 					float size = 25.0f;
+ 					if (FindPlayerPed()->GetWeapon()->m_eWeaponType == WEAPONTYPE_LASERSCOPE && FindPlayerPed()->GetWeapon()->LaserScopeDot(&dotPos, &size)) {
+ 						RwRenderStateSet(rwRENDERSTATEZTESTENABLE, (void*)FALSE);
